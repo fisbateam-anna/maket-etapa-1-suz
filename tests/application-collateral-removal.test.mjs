@@ -30,6 +30,7 @@ test("application collateral rows get a rightmost remove action only in unsent a
     {
       renderTaskCollateralObjectsInfo: (...args) => args[3],
       renderApplicationCollateralActions: () => "",
+      canEditApplicationCollateral: (application) => !application || application.status === "Требуется доработка",
       isDraftApplication: (application) => application?.status === "Черновик",
       state: { newTask: { applicationSelectedCollateralId: "" } }
     },
@@ -86,9 +87,12 @@ test("application collateral rows get a rightmost remove action only in unsent a
   const renderGroups = extractFunction("function renderTaskCollateralGroupedRows", "\nfunction buildTaskCollateralGroups", groupsContext, "renderTaskCollateralGroupedRows");
   const groupHtml = renderGroups({ id: "application-create" }, [{
     key: "pledgor:a", pledgor: "ООО Альфа", count: 1, pledgeValue: 10,
-    types: [{ key: "type:a", type: "Оборудование", count: 1, pledgeValue: 10, items: [{ id: "COL-1" }] }]
+    types: [{
+      key: "type:a", type: "Оборудование", count: 1, pledgeValue: 10, items: [{ id: "COL-1" }],
+      cities: [{ key: "city:a", city: "Новосибирск", count: 1, pledgeValue: 10, items: [{ id: "COL-1" }] }]
+    }]
   }], null, { columnCount: 13, groupStateId: "application-create" });
-  assert.equal((groupHtml.match(/colspan="13"/g) || []).length, 2);
+  assert.equal((groupHtml.match(/colspan="13"/g) || []).length, 3);
   assert.match(stylesSource, /\.task-collateral-info \[data-task-collateral-column="remove"\]\s*\{[^}]*width:\s*48px/s);
 });
 
@@ -116,6 +120,7 @@ test("removing a collateral changes only the draft application links and related
   const collateralBefore = JSON.stringify(collateralRecords);
   const context = {
     state,
+    clone: (value) => JSON.parse(JSON.stringify(value)),
     getApplicationByNumber: (number) => state.data.applications.find((item) => item.number === number || item.id === number),
     isDraftApplication: (item) => item?.status === "Черновик",
     normalizeApplicationPledgeContractLinks: (links) => links || [],
@@ -197,6 +202,7 @@ test("removed collateral stays out after saving and re-opening a draft applicati
   };
   const context = {
     state,
+    clone: (value) => JSON.parse(JSON.stringify(value)),
     document: { getElementById: (id) => ({ value: fields[id] || "" }) },
     window: { location: { hash: "" } },
     getApplication: (key) => state.data.applications.find((item) => item.id === key || item.number === key) || null,
@@ -216,6 +222,7 @@ test("removed collateral stays out after saving and re-opening a draft applicati
     getDraftApplicationDeals: () => state.newTask.applicationDeals,
     getApplicationParameterValidation: () => [],
     showApplicationValidationToast: (missing) => Boolean(missing.length),
+    isTruthyFlag: (value) => value === true || value === "true" || value === 1,
     uniqueItems: (values) => [...new Set(values)],
     getContract: () => null,
     parseNumericInput: (value) => Number(value) || 0,
@@ -223,7 +230,7 @@ test("removed collateral stays out after saving and re-opening a draft applicati
     getDraftApplicationPreInspectionPayloads: () => [],
     createApplicationPreInspectionRow: () => ({}),
     addToast() {},
-    persistTaskState() {},
+    persistTaskState() { return true; },
     getApplicationCardRoute: (item) => `/app/applications/${item.number}`,
     getApplicationCollaterals: (item) => item.collateralIds.map((id) => collateralRecords.find((collateral) => collateral.id === id)).filter(Boolean),
     getApplicationContracts: () => [],
@@ -239,12 +246,16 @@ test("removed collateral stays out after saving and re-opening a draft applicati
     getApplicationInitiatorSegment: (item) => item.initiatorSegment,
     getApplicationContactRows: () => [],
     getCollateralRegistrationScenario: () => "",
-    createDraftApplicationDeal: () => ({})
+    createDraftApplicationDeal: () => ({}),
+    mergeCollateralPledgeContractsIntoDraft: () => {},
+    stripApplicationPledgeContractOrigins: (rows) => rows,
+    syncApplicationPledgeContractsToCollaterals: () => []
   };
+  const persistence = sourceBlock("function persistApplicationMutation(", "\nconst documentRules");
   const lifecycle = sourceBlock("function buildApplicationFromForm(status, existingApplication = null)", "\nfunction saveApplicationCard(applicationId)");
   const reopen = sourceBlock("function ensureApplicationCardDraft(application)", "\nfunction renderApplicationCard");
   const removal = sourceBlock("function canRemoveApplicationCollateralLink()", "\nfunction renderApplicationDealPledgeContractPicker");
-  vm.runInNewContext(`${removal}\n${lifecycle}\n${reopen}\nglobalThis.remove = removeApplicationCollateralFromDraft; globalThis.saveDraft = saveNewApplicationDraft; globalThis.reopen = ensureApplicationCardDraft;`, context);
+  vm.runInNewContext(`${persistence}\n${removal}\n${lifecycle}\n${reopen}\nglobalThis.remove = removeApplicationCollateralFromDraft; globalThis.saveDraft = saveNewApplicationDraft; globalThis.reopen = ensureApplicationCardDraft;`, context);
 
   assert.equal(context.remove("COL-3"), true);
   context.saveDraft("APP-3");

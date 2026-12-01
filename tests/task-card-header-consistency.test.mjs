@@ -15,6 +15,13 @@ function assertInOrder(source, values) {
   }
 }
 
+function taskMainInfoRenderer() {
+  const start = app.indexOf("function renderTaskMainInfo(task, collaterals = getTaskCollaterals(task))");
+  const end = app.indexOf("\nfunction getTaskApplicationDealRows", start);
+  assert.ok(start >= 0 && end > start);
+  return app.slice(start, end);
+}
+
 test("task signals and participant panel are disabled without deleting their renderers", () => {
   assert.match(app, /const TASK_CARD_OPTIONAL_BLOCKS = Object\.freeze\(\{\s*signals: false,\s*participants: false/s);
   assert.match(app, /TASK_CARD_OPTIONAL_BLOCKS\.signals \? renderTaskActionGuidance\(/);
@@ -28,10 +35,8 @@ test("task signals and participant panel are disabled without deleting their ren
   assert.match(styles, /\.task-page \.page-header\.is-without-signals\s*\{\s*grid-template-rows:\s*auto auto;\s*grid-template-areas:\s*"heading"\s*"actions";/);
 });
 
-test("shared task and application sections use the common title and hint hooks", () => {
+test("remaining shared task-card sections keep common heading and hint hooks", () => {
   for (const title of [
-    "Параметры задачи",
-    "Параметры заявки",
     "Проведенный выездной осмотр",
     "Контактные лица",
     "Информация по объектам залога",
@@ -44,6 +49,7 @@ test("shared task and application sections use the common title and hint hooks",
   assert.match(app, /class="hint shared-component-hint"/);
   assert.match(app, /class="panel-note shared-component-hint"/);
   assert.doesNotMatch(app, /Тип, подтип, цель, статус, инициатор и суть обращения/);
+  assert.doesNotMatch(taskMainInfoRenderer(), /<h[1-6][^>]*>\s*Параметры (?:задачи|заявки)/);
 });
 
 test("task information fields are normal weight except the highlighted client", () => {
@@ -52,7 +58,7 @@ test("task information fields are normal weight except the highlighted client", 
   assert.match(styles, /\.task-info-field-primary strong\s*\{[^}]*font-weight:\s*850;/);
 });
 
-test("task application bank and financial group values render from the linked application", () => {
+test("task application reference tiles use labels that identify the application", () => {
   const renderStart = app.indexOf("function renderTaskInfoField(");
   const renderEnd = app.indexOf("\nfunction renderTaskObjectLink", renderStart);
   const renderers = app.slice(renderStart, renderEnd);
@@ -72,89 +78,93 @@ test("task application bank and financial group values render from the linked ap
   assert.match(emptyHtml, /<span>Участник финансовой группы<\/span>\s*<strong>-<\/strong>/);
 });
 
-test("task and application parameters use a compact expandable layout with inline readonly deals", () => {
-  const rendererStart = app.indexOf("function renderTaskMainInfo(task, collaterals = getTaskCollaterals(task))");
-  const rendererEnd = app.indexOf("\nfunction getTaskApplicationDealRows", rendererStart);
-  const renderer = app.slice(rendererStart, rendererEnd);
-  assert.match(renderer, /<h2 class="shared-component-title">Параметры задачи<\/h2>/);
-  assert.match(renderer, /<details class="task-main-info-panel" open>[\s\S]*?<summary class="panel-title task-main-parameters-head">[\s\S]*?task-application-compact-chevron[\s\S]*?Параметры задачи[\s\S]*?<div class="task-main-info-content">[\s\S]*?<\/details>/);
-  assert.match(renderer, /<details class="task-application-compact-context">[\s\S]*Параметры заявки/);
-  assert.doesNotMatch(renderer, /<details class="task-application-compact-context" open>/, "Application parameters must stay collapsed by default");
-  assert.match(renderer, /renderTaskApplicationContractsReadOnlyTable\(applicationDealRows\)/);
-  assertInOrder(renderer, [
-    'renderTaskInfoField("Клиент"',
-    'renderTaskInfoField("Статус"',
-    'renderTaskInfoField("Дата создания задачи"',
-    'renderTaskInfoField("Срок исполнения задачи"',
-    'renderTaskInfoField("Автор задачи"',
+test("task header uses four fixed field rows and contracts follow main information", () => {
+  const renderer = taskMainInfoRenderer();
+  assert.match(renderer, /<section class="panel task-parameters-layout" aria-label="Параметры задачи и заявки">[\s\S]*<div class="task-parameters-composition">[\s\S]*<div class="task-parameters-client">[\s\S]*<div class="task-parameters-tiles[^"]*">/);
+  assert.doesNotMatch(renderer, /<h[1-6][^>]*>\s*Параметры (?:задачи|заявки)|renderTaskInfoField\("Источник создания"|task-main-info-panel|task-application-compact-context/);
+  assert.match(renderer, /renderTaskInfoField\("Клиент"[\s\S]*?renderTaskInfoField\("Статус задачи", badge\(task\.status \|\| "-"\), \{ html: true, status: true \}\)/);
+  assert.doesNotMatch(renderer, /renderTaskApplicationContractsReadOnlyTable/);
+  assert.match(renderer, /Размер общей задолженности/);
+  assert.doesNotMatch(renderer, /(?:Размер общей задолженности|Новый кредит|Программа кредитования|Сумма кредита|Валюта кредита|Срок кредита)[^"\n]* заявки/);
+  assert.match(renderer, /Размер общей задолженности/);
+  assert.match(app, /\{ id: "main", label: "Основная информация" \},\s*\{ id: "contracts", label: "Договоры и обеспечения" \}/);
+  assert.match(app, /renderTaskCollateralContractsTab\(collaterals\)/);
+
+  const rows = [...renderer.matchAll(/<div class="task-parameters-tiles task-parameters-line task-parameters-line-(\d)">([\s\S]*?)<\/div>/g)];
+  assert.deepEqual(rows.map((match) => match[1]), ["1", "2", "3"]);
+  const firstRow = rows[0][2];
+  const secondRow = rows[1][2];
+  const creditRow = rows[2][2];
+  assertInOrder(firstRow, [
+    'renderTaskInfoField("Статус задачи"',
     'renderTaskInfoField("Текущий исполнитель"',
-    'renderTaskInfoField("Подразделение исполнителя"',
-    'renderTaskInfoField("Источник создания"',
-    'renderTaskInfoField("Родительский объект"',
-    'renderTaskInfoField("Комментарий постановщика"'
+    'renderTaskInfoField("Дата создания задачи"',
+    'renderTaskInfoField("Автор задачи"',
+    'renderTaskInfoField("Банк"',
+    'renderTaskInfoField("Срок исполнения задачи"',
+    'renderTaskInfoField("Родительский объект", parentObjectHtml'
   ]);
-  const applicationFieldsStart = renderer.indexOf('class="task-info-grid task-application-compact-grid"');
-  const applicationFieldsEnd = renderer.indexOf("</div>", applicationFieldsStart);
-  assert.ok(applicationFieldsStart >= 0 && applicationFieldsEnd > applicationFieldsStart);
-  assertInOrder(renderer.slice(applicationFieldsStart, applicationFieldsEnd), [
-    'renderTaskInfoField("Тип заявки"',
-    'renderTaskInfoField("Подтип заявки"',
+  assertInOrder(secondRow, [
+    'renderTaskInfoField("Тип/Подтип заявки", applicationTypeSubtypeHtml',
     'renderTaskInfoField("Цель заявки"',
-    'renderTaskInfoField("Статус заявки"',
-    'renderTaskInfoField("Инициатор"',
-    'renderTaskInfoField("Сегмент инициатора"',
-    'renderTaskApplicationReferenceFields(application, task)',
-    'renderTaskInfoField("Суть обращения / комментарий"'
+    'renderTaskInfoField("Размер общей задолженности", totalDebt)',
+    'renderTaskInfoField("Инициатор заявки"',
+    'renderTaskInfoField("Сегмент инициатора заявки"',
+    'renderTaskInfoField("Участник финансовой группы"',
+    'renderTaskInfoField("Номер заявки"'
   ]);
+  assertInOrder(creditRow, [
+    'renderTaskInfoField("Программа кредитования"',
+    'renderTaskInfoField("Сумма кредита"',
+    'renderTaskInfoField("Валюта кредита"',
+    'renderTaskInfoField("Срок кредита, мес."'
+  ]);
+  assertInOrder(renderer, [
+    'renderTaskInfoField("Комментарий при постановке задачи"',
+    'renderTaskInfoField("Суть обращения / комментарий заявки"'
+  ]);
+
   assert.match(app, /function renderTaskApplicationReferenceFields\(application, task\)\s*\{[^}]*application\?\.bank[^}]*application\?\.financialGroupParticipant/s);
   assert.doesNotMatch(renderer, /renderTaskInfoField\("Дата поступления заявки"/);
-  assert.match(renderer, /task-application-compact-grid">[\s\S]*renderTaskInfoField\("Инициатор"[\s\S]*renderTaskInfoField\("Сегмент инициатора"[\s\S]*renderTaskInfoField\("Суть обращения \/ комментарий", applicationComment, \{ wide: true, comment: true \}\)/);
-  assert.match(styles, /\.task-application-compact-grid\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
-  assert.match(renderer, /<section class="panel task-parameters-layout" aria-label="Параметры задачи и заявки">[\s\S]*<div class="task-parameters-top">[\s\S]*<div class="task-main-info-column">[\s\S]*<details class="task-main-info-panel" open>[\s\S]*<div class="task-main-info-content">[\s\S]*<div class="task-main-origin-row" aria-label="Происхождение задачи">[\s\S]*<\/div>\s*<\/div>\s*<\/details>\s*<\/div>\s*<details class="task-application-compact-context">[\s\S]*<\/details>\s*<\/div>\s*<div class="task-parameters-supporting">[\s\S]*renderTaskApplicationContractsReadOnlyTable\(applicationDealRows\)[\s\S]*<\/section>/);
-  const taskPanelEnd = renderer.indexOf("</details>");
-  const applicationPanelEnd = renderer.indexOf("</details>", taskPanelEnd + 1);
-  const contractsTable = renderer.indexOf("renderTaskApplicationContractsReadOnlyTable(applicationDealRows)");
-  assert.ok(taskPanelEnd >= 0 && applicationPanelEnd > taskPanelEnd);
-  assert.ok(contractsTable > applicationPanelEnd, "The deals table must remain outside both collapsible parameter panels");
-  const modernLayout = styles.slice(styles.indexOf("/* Task cards: compact paired parameters and readable collateral values. */"));
-  assert.match(modernLayout, /\.task-parameters-layout\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);[^}]*padding:\s*16px;/s);
-  assert.match(modernLayout, /\.task-parameters-top\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\) minmax\(260px,\s*300px\);[^}]*align-items:\s*start;/s);
-  assert.match(modernLayout, /\.task-parameters-top:has\(\.task-application-compact-context\[open\]\)\s*\{[^}]*display:\s*grid;[^}]*position:\s*static;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\) minmax\(0,\s*1fr\);/s);
-  assert.match(modernLayout, /\.task-parameters-top:not\(:has\(\.task-application-compact-context\[open\]\)\)\s*\{\s*display:\s*block;\s*position:\s*relative;\s*\}/);
-  assert.match(modernLayout, /\.task-parameters-top:not\(:has\(\.task-application-compact-context\[open\]\)\) \.task-application-compact-context\s*\{\s*position:\s*absolute;\s*top:\s*0;\s*right:\s*0;\s*z-index:\s*1;\s*width:\s*calc\(50% - 7px\);\s*\}/);
-  assert.match(modernLayout, /@media\s*\(max-width:\s*1180px\)[\s\S]*?\.task-parameters-top:not\(:has\(\.task-application-compact-context\[open\]\)\)\s*\{\s*display:\s*grid;\s*position:\s*static;\s*\}[\s\S]*?\.task-application-compact-context\s*\{\s*position:\s*static;\s*width:\s*auto;/);
-  assert.match(modernLayout, /\.task-parameters-layout\s*\{[^}]*container-name:\s*task-parameters;[^}]*container-type:\s*inline-size;/s);
-  assert.match(modernLayout, /\.task-main-info-column\s*\{[^}]*display:\s*grid;[^}]*align-content:\s*start;[^}]*min-width:\s*0;/s);
-  assert.match(modernLayout, /\.task-parameters-top:has\(\.task-application-compact-context\[open\]\) \.task-main-info-hero\s*\{[^}]*minmax\(190px,\s*0\.6fr\)[^}]*minmax\(0,\s*1\.4fr\)/s);
-  assert.match(modernLayout, /\.task-parameters-top:has\(\.task-application-compact-context\[open\]\) \.task-main-info-keyfacts \.task-info-field span\s*\{[^}]*font-size:\s*12px;[^}]*white-space:\s*normal;/s);
-  assert.match(modernLayout, /\.task-parameters-top:has\(\.task-application-compact-context\[open\]\) \.task-main-info-keyfacts\s*\{\s*grid-template-rows:\s*minmax\(74px,\s*auto\) minmax\(89px,\s*auto\);/);
-  assert.match(modernLayout, /@container task-parameters \(max-width:\s*1100px\)\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
-  assert.match(modernLayout, /\.task-parameters-supporting\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);[^}]*padding-top:\s*0;[^}]*border-top:\s*0;/s);
-  assert.match(modernLayout, /@media\s*\(max-width:\s*760px\)[\s\S]*?\.task-main-origin-row,\s*\.task-main-origin-compact\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
-  assert.match(modernLayout, /\.task-main-info-panel\s*\{[^}]*display:\s*block;[^}]*align-self:\s*start;[^}]*min-width:\s*0;/s);
-  assert.match(modernLayout, /\.task-main-info-panel > \.task-main-parameters-head\s*\{[^}]*display:\s*flex;[^}]*min-height:\s*31px;[^}]*cursor:\s*pointer;[^}]*list-style:\s*none;/s);
-  assert.match(modernLayout, /\.task-main-info-panel\[open\] \.task-application-compact-chevron\s*\{\s*transform:\s*rotate\(45deg\);\s*\}/);
-  assert.match(modernLayout, /\.task-main-info-content\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
-  assert.match(modernLayout, /\.task-main-info-panel:not\(\[open\]\) > \.task-main-info-content\s*\{\s*display:\s*none;\s*\}/);
-  assert.match(modernLayout, /\.task-application-compact-context\s*\{[^}]*align-self:\s*start;[^}]*height:\s*auto;[^}]*min-height:\s*0;/s);
-  assert.match(modernLayout, /\.task-application-compact-context:not\(\[open\]\)\s*\{\s*display:\s*block;/);
-  assert.match(modernLayout, /\.task-info-field span\s*\{[^}]*font-size:\s*12px;[^}]*font-weight:\s*500;[^}]*text-transform:\s*none;/s);
-  assert.match(modernLayout, /\.task-info-field-primary strong\s*\{[^}]*font-size:\s*17px;[^}]*font-weight:\s*700;/s);
-  assert.match(modernLayout, /\.task-application-compact-title\s*\{[^}]*display:\s*flex;[^}]*flex-wrap:\s*wrap;/s);
-  assert.match(modernLayout, /\.task-application-compact-head\s*\{[^}]*min-height:\s*31px;[^}]*padding:\s*0 0 9px;[^}]*border-bottom:\s*1px solid #e2e7ec;/s);
-  assert.match(modernLayout, /\.task-application-compact-grid\s*\{[^}]*padding:\s*0 14px 12px;[^}]*border-top:\s*0;[^}]*grid-auto-rows:\s*minmax\(46px, auto\);/s);
-  assert.match(modernLayout, /\.task-application-compact-context\[open\] \.task-application-compact-grid\s*\{\s*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\);/s);
-  assert.match(modernLayout, /\.task-application-compact-context\[open\] \.task-application-compact-grid\s*\{[^}]*grid-template-rows:\s*minmax\(74px,\s*auto\) minmax\(89px,\s*auto\) auto;/s);
-  assert.match(modernLayout, /\.task-application-compact-context\[open\] \.task-application-compact-grid > \.task-info-field-comment\s*\{\s*margin-top:\s*6px;\s*padding-top:\s*2px;/);
-  assert.match(modernLayout, /@container task-parameters \(min-width:\s*1101px\) and \(max-width:\s*1220px\)\s*\{\s*\.task-application-compact-context\[open\] \.task-application-compact-grid\s*\{\s*grid-template-rows:\s*minmax\(89px,\s*auto\) minmax\(89px,\s*auto\) auto;/);
-  assert.match(modernLayout, /@container task-parameters \(max-width:\s*1100px\)[\s\S]*?\.task-main-info-keyfacts,[\s\S]*?\.task-application-compact-grid\s*\{\s*grid-template-rows:\s*none;\s*\}[\s\S]*?\.task-info-field-comment\s*\{\s*margin-top:\s*0;[\s\S]*?\.task-application-compact-context\[open\] \.task-application-compact-grid\s*\{\s*padding-top:\s*10px;/);
-  assert.match(modernLayout, /@media\s*\(max-width:\s*760px\)\s*\{[^}]*\.task-application-compact-context\[open\] \.task-application-compact-grid\s*\{\s*grid-template-columns:\s*minmax\(0,\s*1fr\);/s);
-  assert.match(modernLayout, /\.task-main-info-keyfacts\s*\{[^}]*row-gap:\s*4px;[^}]*grid-auto-rows:\s*minmax\(46px, auto\);/s);
-  assert.match(modernLayout, /\.task-application-compact-number\s*\{[^}]*border-left:\s*1px solid/s);
-  assert.match(styles, /\.task-card-compact \.task-main-info-panel \.panel-title \.shared-component-title,[\s\S]*?\.task-card-compact \.task-application-compact-context \.shared-component-title\s*\{[^}]*font-size:\s*16px;[^}]*font-weight:\s*650;/);
+  assert.doesNotMatch(renderer, /Верификатор заявки/);
+  assert.doesNotMatch(renderer, /Статус заявки/);
+  assert.match(renderer, /applicationPurposeIsProblemAsset && application\?\.totalDebt[\s\S]*\? formatMoney\(application\.totalDebt\)[\s\S]*: "-"/);
+  assert.match(renderer, /applicationNewCredit \? `[\s\S]*task-parameters-line-3[\s\S]*` : ""/);
+  assert.match(renderer, /class="task-parameters-content"[\s\S]*class="[^"]*task-parameters-line-1[\s\S]*class="[^"]*task-parameters-line-2[\s\S]*task-parameters-comments\$\{/);
+  assert.match(renderer, /taskSetterComment && taskSetterComment !== "-"[\s\S]*renderTaskInfoField\("Комментарий при постановке задачи", taskSetterComment/);
+  assert.match(renderer, /applicationComment\s*\?\s*renderTaskInfoField\("Суть обращения \/ комментарий заявки", applicationComment/);
+  assert.match(renderer, /renderTaskInfoField\("Тип\/Подтип заявки", applicationTypeSubtypeHtml, \{ html: true \}\)/);
+  assert.match(renderer, /getTaskApplicationRequestComment\(task, application\)/);
+  assert.doesNotMatch(renderer, /Подразделение исполнителя|renderTaskInfoField\("Новый кредит"/);
+  assert.match(renderer, /renderTaskInfoField\("Статус задачи", badge\(task\.status \|\| "-"\), \{ html: true, status: true \}\)/);
+  assert.match(styles, /\.task-card-compact \.task-info-field-status \.badge\s*\{[^}]*max-width:\s*100%;/);
+
+  const modernLayout = styles.slice(styles.lastIndexOf("/* Unified, dense task and application metadata strip. */"));
+  assert.match(modernLayout, /\.task-card-compact \.task-parameters-layout\s*\{[^}]*display:\s*block;[^}]*padding:\s*9px;[^}]*border-top:\s*3px solid var\(--accent\);/s);
+  assert.match(modernLayout, /\.task-card-compact \.task-parameters-composition\s*\{[^}]*grid-template-columns:\s*minmax\(170px,[^}]*minmax\(0,\s*6fr\);[^}]*gap:\s*5px;/s);
+  assert.match(modernLayout, /@media \(max-width:\s*1100px\)[\s\S]*?\.task-card-compact \.task-parameters-composition\s*\{\s*grid-template-columns:\s*minmax\(150px,\s*0\.75fr\)/);
+  assert.match(modernLayout, /\.task-card-compact \.task-parameters-tiles\s*\{[^}]*grid-template-columns:\s*repeat\(8,\s*minmax\(0,\s*1fr\)\);[^}]*gap:\s*5px;/s);
+  assert.match(modernLayout, /\.task-card-compact \.task-parameters-line-1,[\s\S]*?\.task-card-compact \.task-parameters-line-3\s*\{\s*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\);/);
+  assert.match(modernLayout, /\.task-card-compact \.task-parameters-line-1,[\s\S]*?\.task-card-compact \.task-parameters-line-3\s*\{\s*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\);/);
+  assert.match(modernLayout, /\.task-card-compact \.task-parameters-comments\s*\{[^}]*grid-template-columns:\s*repeat\(7,\s*minmax\(0,\s*1fr\)\);[^}]*gap:\s*5px;/s);
+  assert.match(modernLayout, /\.task-card-compact \.task-parameters-comments > \.task-info-field-comment-setter\s*\{\s*grid-column:\s*1 \/ span 3;/);
+  assert.match(modernLayout, /\.task-card-compact \.task-parameters-comments > \.task-info-field-comment-application\s*\{\s*grid-column:\s*4 \/ span 4;/);
+  assert.match(modernLayout, /\.task-card-compact \.task-parameters-client \.task-info-field-primary small\s*\{[^}]*font-size:\s*13px;/s);
+  assert.match(modernLayout, /\.task-card-compact \.task-parameters-layout \.task-info-field strong \.task-info-field-subvalue\s*\{[^}]*display:\s*block;/s);
+  assert.match(modernLayout, /@media \(max-width:\s*1100px\)[\s\S]*?\.task-card-compact \.task-parameters-tiles\s*\{\s*grid-template-columns:\s*repeat\(4,\s*minmax\(0,\s*1fr\)\);/);
   assert.match(styles, /\.task-deals-inline-table-wrap\s*\{[^}]*max-width:\s*100%;[^}]*min-width:\s*0;[^}]*overflow-x:\s*auto;/s);
-  assert.match(modernLayout, /\.task-deals-inline\s*\{[^}]*padding-top:\s*8px;[^}]*border-top:\s*1px solid var\(--line\);/s);
-  assert.match(styles, /\.task-application-compact-number\s*\{/);
+  assert.match(styles, /\.task-deals-inline\s*\{[^}]*padding-top:\s*8px;[^}]*border-top:\s*1px solid var\(--line\);/s);
+});
+
+test("valuation cards omit the information block for valuation parameters", () => {
+  const start = app.indexOf("function renderRevaluationTaskGeneralBlock(task, collaterals = getTaskCollaterals(task))");
+  const end = app.indexOf("\nfunction renderRevaluationTaskSelectedObjectBlock", start);
+  assert.ok(start >= 0 && end > start);
+  const source = app.slice(start, end);
+  const scope = { isListRevaluationTaskType: () => false };
+  runInNewContext(`${source}; globalThis.render = renderRevaluationTaskGeneralBlock;`, scope);
+  assert.equal(scope.render({ type: "Единичная переоценка" }, []), "");
+  assert.doesNotMatch(source, /renderValuationInfoBlock/);
 });
 
 test("shared headings and help text use the same typography", () => {

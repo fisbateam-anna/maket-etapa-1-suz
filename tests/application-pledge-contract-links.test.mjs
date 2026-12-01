@@ -27,7 +27,7 @@ const pledgeEntrySource = extractBetween(appSource, "function getCollateralPledg
 const applicationAssociationSource = extractBetween(appSource, "function getCollateralApplicationPledgeContractAssociations(collateral)", "\nfunction getCollateralContractTableRows(collateral)");
 const pledgeLinkSource = extractBetween(appSource, "function normalizeApplicationPledgeContractLinks(value = [])", "\nfunction normalizeApplicationDealRow");
 const pledgeOptionsSource = extractBetween(appSource, "function getApplicationPledgeContractOptions(collaterals = [])", "\nfunction getApplicationPledgeContractLinksForSave");
-const pledgeSaveSource = extractBetween(appSource, "function getApplicationPledgeContractLinksForSave(value, options = [])", "\nfunction syncApplicationDealLegacyFields");
+const pledgeSaveSource = extractBetween(appSource, "function getApplicationPledgeContractLinksForSave(value, options = [], selectedCollateralIds = [])", "\nfunction syncApplicationDealLegacyFields");
 const selectedPledgeKeysSource = extractBetween(appSource, "function getApplicationPledgeContractSelectedKeys(value, options = [])", "\nfunction normalizeApplicationDealsForSave");
 
 function createPledgeHelpersContext(overrides = {}) {
@@ -56,26 +56,28 @@ test("application pledge choices show number and date while keeping identical ag
   assert.deepEqual(JSON.parse(JSON.stringify(firstAgreement[0].collateralIds)), ["COL-1"]);
   assert.deepEqual(JSON.parse(JSON.stringify(firstAgreement[1].collateralIds)), ["COL-2"]);
   assert.notEqual(firstAgreement[0].key, firstAgreement[1].key);
-  assert.equal(firstAgreement[0].label, "ZL-26/10 от 2026-10-01");
-  assert.equal(firstAgreement[1].label, "ZL-26/10 от 2026-10-01");
-  assert.doesNotMatch(firstAgreement[0].label, /EQ-01|Оборудование/);
-  assert.equal(options.find((option) => option.number === "ZL-26/11").label, "ZL-26/11 от 2026-10-02");
+  assert.equal(firstAgreement[0].label, "EQ-01 · ZL-26/10 · от 2026-10-01");
+  assert.equal(firstAgreement[1].label, "EQ-02 · ZL-26/10 · от 2026-10-01");
+  assert.match(firstAgreement[0].label, /EQ-01/);
+  assert.equal(options.find((option) => option.number === "ZL-26/11").label, "EQ-02 · ZL-26/11 · от 2026-10-02");
   const expandedOptions = sandbox.options([...collaterals, { id: "COL-4", type: "Машина", profileIdentifier: "VIN-04", pledgeContracts: [{ number: "ZL-26/10", date: "2026-10-01" }] }]);
   assert.equal(expandedOptions.find((option) => option.collateralIds[0] === "COL-1").key, firstAgreement[0].key);
   assert.deepEqual(JSON.parse(JSON.stringify(sandbox.options([collaterals[2]]))), []);
 });
 
 test("pledge agreement links remain in application deal rows and are trimmed to selected collateral", () => {
+  const creditContract = { id: "CREDIT-7", number: "CR-26/7", clientName: "ООО Клиент", inn: "7700000001" };
   const context = createPledgeHelpersContext({
-    getContract: () => null,
-    getContractByNumber: () => null,
+    getContract: (id) => id === creditContract.id ? creditContract : null,
+    getContractByNumber: (number) => number === creditContract.number ? creditContract : null,
+    getApplicationClientCreditContracts: () => [creditContract],
     parseNumericInput: (value) => Number(String(value || "").replace(/\s/g, "")) || 0,
     normalizeApplicationDealProduct: (value) => value || "",
     getDealContractDate: (row) => row.contractDate || "",
     parseListValue: () => []
   });
   const normalizeDealSource = extractBetween(appSource, "function normalizeApplicationDealRow(row = {}, index = 0)", "\nfunction getApplicationDealRows(application)");
-  const saveSource = extractBetween(appSource, "function getApplicationPledgeContractLinksForSave(value, options = [])", "\nfunction syncApplicationDealLegacyFields");
+  const saveSource = extractBetween(appSource, "function getApplicationPledgeContractLinksForSave(value, options = [], selectedCollateralIds = [])", "\nfunction syncApplicationDealLegacyFields");
   vm.runInNewContext(`${pledgeLinkSource}\n${normalizeDealSource}\n${saveSource}\nglobalThis.normalizeDeal = normalizeApplicationDealRow; globalThis.trimLinks = getApplicationPledgeContractLinksForSave; globalThis.normalizeDealsForSave = normalizeApplicationDealsForSave;`, context);
   const stored = context.normalizeDeal({
     contractNumber: "CR-26/7",
@@ -118,15 +120,19 @@ test("previously grouped selections remain selected as separate collateral optio
 test("application deal table appends the pledge selector and preserves multi-selection", () => {
   const pickerSource = extractBetween(appSource, "function renderApplicationDealPledgeContractPicker(row, index, collaterals)", "\nfunction renderApplicationDealsTable");
   const tableSource = extractBetween(appSource, "function renderApplicationDealsTable(rows, selectedCollaterals, contractOptions, productOptions)", "\nfunction getApplicationPreInspection");
-  const option = { number: "ZL-26/10", date: "2026-10-01", collateralIds: ["COL-1"], key: '["zl-26/10","2026-10-01",["COL-1"]]', label: "ZL-26/10 от 2026-10-01" };
+  const option = { number: "ZL-26/10", date: "2026-10-01", collateralId: "COL-1", collateralIds: ["COL-1"], key: '["zl-26/10","2026-10-01",["COL-1"]]', label: "COL-1 · ZL-26/10 · от 2026-10-01" };
   const sandbox = {
     APPLICATION_DEAL_COLUMNS: ["Продукт", "Номер кредитного договора", "Дата кредитного договора", "Сумма/лимит", "Валюта"],
     getApplicationPledgeContractOptions: () => [option],
+    getApplicationClientCreditContracts: () => [],
+    getContract: () => null,
+    getContractByNumber: () => null,
     normalizeApplicationPledgeContractLinks: (links) => links || [],
     getApplicationPledgeContractLinkKey: (link) => JSON.stringify([link.number.toLowerCase(), link.date, link.collateralIds]),
     formatDocumentDateCell: (value) => value,
     escapeHtml,
     renderApplicationDealProductOptions: (value) => `<option>${value}</option>`,
+    renderApplicationCreditContractOptions: () => '<option value=""></option>',
     getDocumentDateInputValue: (value) => value || "",
     renderCurrencyOptions: (value) => `<option>${value}</option>`,
     renderApplicationDealPledgeContractPicker: null
@@ -135,7 +141,7 @@ test("application deal table appends the pledge selector and preserves multi-sel
   const selectedRow = { pledgeContractLinks: [{ number: "ZL-26/10", date: "2026-10-01", collateralIds: ["COL-1"] }] };
   const picker = sandbox.renderPicker(selectedRow, 0, [{ id: "COL-1" }]);
   assert.match(picker, /data-application-deal-field="pledgeContractLinks"[^>]*checked/);
-  assert.match(picker, /<summary>ZL-26\/10 от 2026-10-01<\/summary>/);
+  assert.match(picker, /<summary>COL-1 · ZL-26\/10 · от 2026-10-01<\/summary>/);
   const table = sandbox.renderTable([selectedRow], [{ id: "COL-1" }], "", "");
   const header = table.match(/<thead><tr>(.*?)<\/tr>/s)?.[1] || "";
   const headers = Array.from(header.matchAll(/<th>(.*?)<\/th>/g), (match) => match[1]);

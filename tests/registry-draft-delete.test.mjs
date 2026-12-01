@@ -53,7 +53,8 @@ test("application delete action is modeled as its own final column", () => {
   const emptyValue = () => "";
   const context = Object.fromEntries([
     "getApplicationType", "getApplicationSubtype", "getApplicationPurpose", "getApplicationInitiator",
-    "getApplicationRegistrySegment", "getApplicationClientName", "getApplicationInn", "getApplicationRegistryStatus"
+    "getApplicationRegistrySegment", "getApplicationRegistryBank", "getApplicationRegistryVerifier",
+    "getApplicationClientName", "getApplicationInn", "getApplicationRegistryStatus"
   ].map((name) => [name, emptyValue]));
   vm.runInNewContext(`${block}\nglobalThis.getColumns = getApplicationRegistryColumns;`, context);
   const columns = Array.from(context.getColumns(true));
@@ -118,7 +119,7 @@ test("deleted application IDs are excluded when fixture data is restored", () =>
   const context = {
     initialData: data,
     clone: (value) => JSON.parse(JSON.stringify(value)),
-    readSavedStateSnapshot: () => ({ state: { deletedApplicationIds: [application.id, application.number] } }),
+    readSavedStateSnapshot: () => ({ state: { deletedApplicationIds: [application.id, application.number, "app-1126-019"] } }),
     migrateSavedObjectNumbers: (snapshot) => ({ state: snapshot.state, aliases: {}, changed: false }),
     seedTaskNumberAliases: {},
     remapScreenshotFixtureIdsForSavedState: (value) => value,

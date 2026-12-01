@@ -207,12 +207,18 @@ test("task slices render labels without counts or helper paragraphs", () => {
 
 test("FT registry permissions cover all-task visibility, draft deletion and collateral editing", () => {
   const permissions = Object.fromEntries(roles.map((role) => [role.id, role.permissions]));
-  for (const id of ["evaluationManager", "evaluationManagerLevel2", "inspectionManager"]) {
+  for (const id of ["evaluationManager", "inspectionManager"]) {
     assert.equal(permissions[id].tasksAllView, true, `${id}: all tasks`);
     assert.equal(permissions[id].appDelete, true, `${id}: draft deletion`);
     assert.equal(permissions[id].collateralEdit, true, `${id}: collateral edit`);
   }
-  assert.equal(permissions.verifier.tasksAllView, true);
+  assert.equal(permissions.verifier.tasksAllView, false);
+  assert.equal(permissions.verifier.evalTaskView, false);
+  assert.equal(roles.find((role) => role.id === "verifier").menu.includes("applications"), true);
+  assert.equal(roles.find((role) => role.id === "verifier").menu.some((item) => item.startsWith("tasks")), false);
+  assert.equal(roles.some((role) => ["inspectionVerifier", "evaluationManagerLevel2"].includes(role.id)), false);
+  assert.ok(roles.every((role) => !("managerLevel1" in role.permissions) && !("managerLevel2" in role.permissions)));
+  assert.equal(roles.find((role) => role.id === "evaluationManager").label, "Руководитель оценки");
   assert.equal(permissions.verifier.appDelete, false);
   assert.equal(permissions.initiator.appDelete, false);
   assert.equal(permissions.registrar.appCreateEdit, false);
@@ -222,7 +228,7 @@ test("FT registry permissions cover all-task visibility, draft deletion and coll
   for (const id of ["initiator", "verifier", "registrar"]) {
     assert.equal(permissions[id].collateralEdit, true, `${id}: collateral edit`);
   }
-  for (const id of ["evaluationManager", "evaluationManagerLevel2", "inspectionManager"]) {
+  for (const id of ["evaluationManager", "inspectionManager"]) {
     assert.equal(permissions[id].inspectTaskApprove, true, `${id}: inspect task approval`);
   }
 });
@@ -286,6 +292,7 @@ test("menu registries preserve every filter field, filter predicate and table co
     ["input", "contractNumber", "Кредитный договор"],
     ["select", "initiator", "Инициатор заявки"],
     ["select", "initiatorSegment", "Сегмент инициатора"],
+    ["select", "bank", "Банк"],
     ["input", "collateralId", "Идентификатор залога"],
     ["input", "collateralName", "Наименование залога"],
     ["select", "collateralType", "Вид залога"],
@@ -300,15 +307,24 @@ test("menu registries preserve every filter field, filter predicate and table co
     ["select", "subtype", "Подтип заявки"],
     ["select", "purpose", "Цель заявки"],
     ["multiSelect", "status", "Статус заявки"],
+    ["select", "bank", "Банк"],
     ["select", "initiator", "Инициатор заявки"],
     ["select", "initiatorSegment", "Сегмент инициатора"],
     ["input", "clientName", "Клиент"],
-    ["select", "product", "Продукт"],
     ["input", "contractNumber", "Кредитный договор"],
     ["input", "collateralId", "Идентификатор залога"],
     ["input", "collateralName", "Наименование залога"],
-    ["dateRange", "createdFrom,createdTo", "Дата создания заявки"]
+    ["dateRange", "createdFrom,createdTo", "Дата создания заявки"],
+    ["select", "verifier", "Верификатор оценки"]
   ]);
+  const taskFilterSchema = getRegistryFilterSchema(tasks, "tasks");
+  const applicationFilterSchema = getRegistryFilterSchema(applications, "applications");
+  assert.equal(taskFilterSchema.findIndex(([, key]) => key === "bank"), 10, "task bank starts the third five-column row");
+  assert.equal(taskFilterSchema.findIndex(([, key]) => key === "collateralId"), 11);
+  assert.equal(applicationFilterSchema.findIndex(([, key]) => key === "bank"), 5, "application bank starts the second five-column row");
+  assert.equal(applicationFilterSchema.findIndex(([, key]) => key === "initiator"), 6);
+  assert.equal(applicationFilterSchema.findIndex(([, key]) => key === "createdFrom,createdTo"), 12);
+  assert.equal(applicationFilterSchema.findIndex(([, key]) => key === "verifier"), 13, "verifier follows the creation-date filter on row three");
   assert.deepEqual(getRegistryFilterSchema(collaterals, "collaterals"), [
     ["input", "number", "Номер залога"],
     ["input", "collateralId", "Идентификатор залога"],
@@ -346,7 +362,7 @@ test("menu registries preserve every filter field, filter predicate and table co
   const emptyValue = () => "";
   const context = Object.fromEntries([
     "getApplicationType", "getApplicationSubtype", "getApplicationPurpose", "getApplicationInitiator",
-    "getApplicationRegistrySegment", "getApplicationClientName", "getApplicationInn",
+    "getApplicationRegistryBank", "getApplicationRegistryVerifier", "getApplicationRegistrySegment", "getApplicationClientName", "getApplicationInn",
     "getCollateralRegistryName", "getCollateralTypeLabel", "getCollateralRegistryPledgorSearchText",
     "getCollateralRegistryCreditContractText", "getCollateralRegistryLatestAppraisalDate", "getCollateralRegistryAddress",
     "getCollateralStatusForFt"
@@ -355,20 +371,42 @@ test("menu registries preserve every filter field, filter predicate and table co
   const taskColumns = (direction) => Array.from(context.taskColumns(direction), (column) => String(column.label));
   const sortableKeys = (columns) => Array.from(columns).filter((column) => column.sortValue).map((column) => String(column.key));
   const taskColumnConfigs = (direction) => Array.from(context.taskColumns(direction));
-  assert.deepEqual(taskColumns("inspection"), ["Номер задачи", "Номер заявки", "Клиент", "ИНН клиента", "Тип задачи", "Автор задачи", "Сегмент инициатора", "Инициатор заявки", "Цель заявки", "Кредитный договор", "Залог", "Вид залога", "Залогодатель", "Город", "Исполнитель задачи", "Дата создания задачи", "Срок исполнения задачи", "Статус задачи", "Способ проведения осмотра", "Осталось дней"]);
-  assert.deepEqual(taskColumns("evaluation"), ["Номер задачи", "Номер заявки", "Клиент", "ИНН клиента", "Тип задачи", "Автор задачи", "Сегмент инициатора", "Инициатор заявки", "Цель заявки", "Кредитный договор", "Залог", "Исполнитель задачи", "Дата создания задачи", "Срок исполнения задачи", "Статус задачи", "Осмотр произведен", "Осталось дней"]);
-  assert.deepEqual(taskColumns("registration"), ["Номер задачи", "Номер заявки", "Клиент", "ИНН клиента", "Тип задачи", "Сегмент инициатора", "Инициатор заявки", "Цель заявки", "Кредитный договор", "Залог", "Вид залога", "Залогодатель", "Исполнитель задачи", "Дата создания задачи", "Срок исполнения задачи", "Статус задачи", "Статус регистрации", "Регистрационный номер / дата"]);
-  assert.deepEqual(sortableKeys(taskColumnConfigs("evaluation")), ["client", "type", "initiatorSegment", "purpose", "executor", "createdAt", "dueDate", "status", "inspectionDone", "remainingTerm"]);
-  assert.deepEqual(sortableKeys(taskColumnConfigs("inspection")), ["client", "type", "author", "initiatorSegment", "initiator", "purpose", "collateralType", "city", "executor", "createdAt", "dueDate", "status", "inspectionMethod", "remainingTerm"]);
-  assert.deepEqual(sortableKeys(taskColumnConfigs("registration")), ["client", "type", "initiatorSegment", "initiator", "purpose", "collateralType", "executor", "createdAt", "dueDate", "status", "registrationStatus"]);
-  assert.deepEqual(sortableKeys(Array.from(context.taskColumns("evaluation", "completed"))), ["client", "type", "initiatorSegment", "purpose", "executor", "createdAt", "dueDate", "status", "inspectionDone", "completedAt"]);
+  assert.deepEqual(taskColumns("inspection"), ["Номер задачи", "Номер заявки", "Клиент", "ИНН клиента", "Тип задачи", "Автор задачи", "Банк", "Сегмент инициатора", "Инициатор заявки", "Цель заявки", "Кредитный договор", "Залог", "Вид залога", "Залогодатель", "Город", "Исполнитель задачи", "Дата создания задачи", "Срок исполнения задачи", "Статус задачи", "Способ проведения осмотра", "Осталось дней"]);
+  assert.deepEqual(taskColumns("evaluation"), ["Номер задачи", "Номер заявки", "Клиент", "ИНН клиента", "Тип задачи", "Автор задачи", "Банк", "Сегмент инициатора", "Инициатор заявки", "Цель заявки", "Кредитный договор", "Залог", "Исполнитель задачи", "Дата создания задачи", "Срок исполнения задачи", "Статус задачи", "Осмотр произведен", "Осталось дней"]);
+  assert.deepEqual(taskColumns("registration"), ["Номер задачи", "Номер заявки", "Клиент", "ИНН клиента", "Тип задачи", "Банк", "Сегмент инициатора", "Инициатор заявки", "Цель заявки", "Кредитный договор", "Залог", "Вид залога", "Залогодатель", "Исполнитель задачи", "Дата создания задачи", "Срок исполнения задачи", "Статус задачи", "Статус регистрации", "Регистрационный номер / дата"]);
+  assert.deepEqual(sortableKeys(taskColumnConfigs("evaluation")), ["client", "type", "bank", "initiatorSegment", "purpose", "executor", "createdAt", "dueDate", "status", "inspectionDone", "remainingTerm"]);
+  assert.deepEqual(sortableKeys(taskColumnConfigs("inspection")), ["client", "type", "author", "bank", "initiatorSegment", "initiator", "purpose", "collateralType", "city", "executor", "createdAt", "dueDate", "status", "inspectionMethod", "remainingTerm"]);
+  assert.deepEqual(sortableKeys(taskColumnConfigs("registration")), ["client", "type", "bank", "initiatorSegment", "initiator", "purpose", "collateralType", "executor", "createdAt", "dueDate", "status", "registrationStatus"]);
+  assert.deepEqual(sortableKeys(Array.from(context.taskColumns("evaluation", "completed"))), ["client", "type", "bank", "initiatorSegment", "purpose", "executor", "createdAt", "dueDate", "status", "inspectionDone", "completedAt"]);
   assert.deepEqual(sortableKeys(Array.from(context.taskColumns("registration", "completed"))).slice(-1), ["completedAt"]);
   const appColumnConfigs = Array.from(context.appColumns());
-  assert.deepEqual(appColumnConfigs.map((column) => String(column.label)), ["Номер заявки", "Дата создания заявки", "Тип заявки", "Подтип заявки", "Цель заявки", "Инициатор заявки", "Сегмент инициатора", "Клиент", "ИНН клиента", "Статус заявки", "Задачи", "Залог", "Кредитный договор"]);
-  assert.deepEqual(sortableKeys(appColumnConfigs), ["createdAt", "type", "subtype", "purpose", "initiator", "initiatorSegment", "client", "status"]);
+  assert.deepEqual(appColumnConfigs.map((column) => String(column.label)), ["Номер заявки", "Дата создания заявки", "Тип заявки", "Подтип заявки", "Цель заявки", "Банк", "Инициатор заявки", "Сегмент инициатора", "Верификатор оценки", "Клиент", "ИНН клиента", "Статус заявки", "Задачи", "Залог", "Кредитный договор"]);
+  assert.deepEqual(sortableKeys(appColumnConfigs), ["createdAt", "type", "subtype", "purpose", "bank", "initiator", "initiatorSegment", "verifier", "client", "status"]);
   const collateralColumnConfigs = Array.from(context.collateralColumns());
   assert.deepEqual(collateralColumnConfigs.map((column) => String(column.label)), ["Номер залога", "Наименование залога", "Вид залога", "Идентификатор залога", "Дата создания залога", "Залогодатель", "Клиент", "Кредитный договор", "Договор залога", "Адрес объекта", "Рыночная стоимость", "Залоговая стоимость", "Справедливая стоимость", "Дата последней оценки", "Статус объекта"]);
   assert.deepEqual(sortableKeys(collateralColumnConfigs), ["name", "type", "createdAt", "pledgor", "client", "creditContract", "address", "marketValue", "pledgeValue", "fairValue", "appraisalDate", "status"]);
+});
+
+test("bank and verifier registry filters compare values from linked applications", () => {
+  const applicationGetters = getSourceBlock("function getApplicationRegistryBank(", "function getApplicationInitiator(");
+  const taskGetters = getSourceBlock("function getTaskRegistryPurpose(", "function getTaskRegistryInitiatorSegment(");
+  const exactMatch = getSourceBlock("function matchesExact(", "function normalizeInnForFilter(");
+  const context = {};
+  vm.runInNewContext(`${applicationGetters}\n${taskGetters}\n${exactMatch}\nglobalThis.bank = getApplicationRegistryBank; globalThis.verifier = getApplicationRegistryVerifier; globalThis.taskBank = getTaskRegistryBank; globalThis.matchesExact = matchesExact;`, context);
+
+  const application = { bank: "Банк 2", verifier: "Мария Петрова" };
+  assert.equal(context.matchesExact(context.bank(application), "Банк 2"), true);
+  assert.equal(context.matchesExact(context.verifier(application), "Мария Петрова"), true);
+  assert.equal(context.matchesExact(context.bank(application), "Банк 1"), false);
+  assert.equal(context.matchesExact(context.verifier(application), "Анна Кузнецова"), false);
+  assert.equal(context.matchesExact(context.taskBank({ bank: "Банк 1" }, null), "Банк 1"), true);
+
+  const tasks = getSourceBlock("function renderTasksRegistry(", "function renderContractsRegistry");
+  const applications = getSourceBlock("function renderApplicationsRegistry()", "function renderCollateralControlPanel");
+  assert.match(tasks, /matchesExact\(getTaskRegistryBank\(task, application\), filters\.bank\)/);
+  assert.match(applications, /matchesExact\(getApplicationRegistryBank\(application\), filters\.bank\)/);
+  assert.match(applications, /matchesExact\(getApplicationRegistryVerifier\(application\), filters\.verifier\)/);
+  assert.doesNotMatch(applications, /filters\.product/);
 });
 
 test("filter toggle action updates scoped state and the drawer stays responsive", () => {

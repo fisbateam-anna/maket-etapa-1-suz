@@ -75,12 +75,12 @@ test("every registry table has an explicit width for each rendered column", () =
   const empty = () => "";
   const context = Object.fromEntries([
     "getApplicationType", "getApplicationSubtype", "getApplicationPurpose", "getApplicationInitiator",
-    "getApplicationRegistrySegment", "getApplicationClientName", "getApplicationInn",
+    "getApplicationRegistryBank", "getApplicationRegistryVerifier", "getApplicationRegistrySegment", "getApplicationClientName", "getApplicationInn",
     "getCollateralRegistryName", "getCollateralTypeLabel", "getCollateralRegistryCreditContractText",
     "getCollateralRegistryLatestAppraisalDate", "getCollateralRegistryAddress", "getCollateralStatusForFt"
   ].map((name) => [name, empty]));
   vm.runInNewContext(`${block}\n${taskColumnsBlock}\n${applicationColumnsBlock}\n${collateralColumnsBlock}\nglobalThis.widths = REGISTRY_COLUMN_WIDTHS; globalThis.minimums = REGISTRY_COLUMN_MIN_WIDTHS; globalThis.renderWidths = renderRegistryColumnWidths; globalThis.columnWidthValues = getRegistryColumnWidthValues; globalThis.taskColumns = getTaskRegistryColumns; globalThis.applicationColumns = getApplicationRegistryColumns; globalThis.collateralColumns = getCollateralRegistryColumns;`, context);
-  const expectedTaskWidths = { evaluation: 2104, inspection: 2124, registration: 2054 };
+  const expectedTaskWidths = { evaluation: 2204, inspection: 2214, registration: 2144 };
 
   for (const [direction, expectedWidth] of Object.entries(expectedTaskWidths)) {
     const renderedWidths = [];
@@ -96,7 +96,7 @@ test("every registry table has an explicit width for each rendered column", () =
     assert.match(styles, new RegExp(`\\.task-table-modern--${direction}\\s*\\{[^}]*min-width:\\s*${expectedWidth}px;`));
   }
   for (const [scope, columns, expectedWidth] of [
-    ["applications", Array.from(context.applicationColumns()), 1635],
+    ["applications", Array.from(context.applicationColumns()), 1880],
     ["collaterals", Array.from(context.collateralColumns()), 1845]
   ]) {
     const markup = context.renderWidths(columns, scope);

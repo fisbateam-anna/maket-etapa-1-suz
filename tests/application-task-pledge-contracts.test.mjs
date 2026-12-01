@@ -17,7 +17,7 @@ const context = {
 };
 vm.runInNewContext(`${appSource.slice(start, end)}\nglobalThis.getRows = getTaskApplicationDealRows;`, context);
 
-test("each task from the 150-collateral application displays pledge contracts linked to its collateral", () => {
+test("each task from the grouped inspection application displays pledge contracts linked to its collateral", () => {
   const application = initialData.applications.find((item) => item.id === "app-1126-013");
   assert.ok(application, "showcase application must exist");
   const collateralById = new Map(initialData.collaterals.map((item) => [item.id, item]));

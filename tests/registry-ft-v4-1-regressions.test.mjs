@@ -29,7 +29,7 @@ test("task registry filters follow the revised FT order and disable author only 
 
   assert.deepEqual(filterKeys, [
     "author", "assignee", "number", "type", "status", "applicationNumber", "clientName", "contractNumber",
-    "initiator", "initiatorSegment", "collateralId", "collateralName", "collateralType", "pledgor",
+    "initiator", "initiatorSegment", "bank", "collateralId", "collateralName", "collateralType", "pledgor",
     "createdFrom", "dueFrom", "completedFrom"
   ]);
   assert.match(filterGrid, /filterSelect\("tasks", "author"[^\n]+disabled: direction === "registration"/);

@@ -60,6 +60,89 @@ test("existing application values and pledge links are preserved", () => {
   assert.deepEqual(output.applications[0].deals[0].pledgeContractLinks, input.applications[0].deals[0].pledgeContractLinks);
 });
 
+test("the no-city demo application contains three separate collaterals without a city", () => {
+  const data = hydrateApplicationDemoData(clone(initialData));
+  const application = data.applications.find((item) => item.number === "app-1126-019");
+
+  assert.ok(application);
+  assert.equal(application.status, "Новая");
+  assert.deepEqual(application.taskIds, []);
+  assert.equal(application.collateralIds.length, 3);
+  const collaterals = application.collateralIds.map((id) => data.collaterals.find((item) => item.id === id));
+  assert.ok(collaterals.every(Boolean));
+  assert.ok(collaterals.every((item) => item.type === "Объекты недвижимости"));
+  assert.ok(collaterals.every((item) => item.suzNumber && /^col-1126-\d{3}$/.test(item.suzNumber)));
+  assert.ok(collaterals.every((item) => item.fields["Кадастровый номер"] && item.pledgors.length === 1));
+  assert.ok(collaterals.every((item) => !item.city && !item.addressFields["Город"] && !item.address));
+  assert.equal(application.deals[0].pledgeContractLinks.length, 1);
+  assert.deepEqual(application.deals[0].pledgeContractLinks[0].collateralIds, application.collateralIds);
+});
+
+test("the no-city demo data hydration is idempotent", () => {
+  const data = clone(initialData);
+  hydrateApplicationDemoData(data);
+  const firstCollateralIds = data.collaterals.map((item) => item.id).filter((id) => String(id).startsWith("COL-DEMO-NOCITY-"));
+  hydrateApplicationDemoData(data);
+  assert.equal(data.applications.filter((item) => item.number === "app-1126-019").length, 1);
+  assert.equal(data.collaterals.filter((item) => String(item.id).startsWith("COL-DEMO-NOCITY-")).length, 3);
+  assert.equal(firstCollateralIds.length, 3);
+});
+
+test("the no-city demo application is not restored after deletion", () => {
+  const data = hydrateApplicationDemoData(clone(initialData));
+  const application = data.applications.find((item) => item.number === "app-1126-019");
+  assert.ok(application);
+  const collateralIds = [...application.collateralIds];
+  data.applications = data.applications.filter((item) => item.number !== "app-1126-019");
+
+  hydrateApplicationDemoData(data, { savedState: { deletedApplicationIds: ["app-1126-019"] } });
+
+  assert.equal(data.applications.some((item) => item.number === "app-1126-019"), false);
+  assert.deepEqual(data.collaterals.filter((item) => collateralIds.includes(item.id)).map((item) => item.id), collateralIds);
+});
+
+test("saved valuation application without the seeded task stays without it after demo hydration", () => {
+  const base = hydrateApplicationDemoData(clone(initialData));
+  const application = base.applications.find((item) => item.id === "app-1126-016");
+  assert.ok(base.tasks.some((task) => task.id === "c-1126-0007"), "fresh demo data keeps the seeded task");
+
+  const savedApplication = { ...clone(application), taskIds: [] };
+  const savedState = {
+    applications: [savedApplication],
+    tasks: base.tasks.filter((task) => task.id !== "c-1126-0007")
+  };
+  const restored = clone(base);
+  const restoredApplicationIndex = restored.applications.findIndex((item) => item.id === savedApplication.id);
+  restored.applications[restoredApplicationIndex] = clone(savedApplication);
+
+  hydrateApplicationDemoData(restored, { savedState });
+
+  assert.equal(restored.tasks.some((task) => task.id === "c-1126-0007"), false);
+  assert.equal(restored.applications[restoredApplicationIndex].taskIds.includes("c-1126-0007"), false);
+});
+
+test("an unrelated saved task for the same application does not preserve the seeded valuation fixture", () => {
+  const base = hydrateApplicationDemoData(clone(initialData));
+  const application = base.applications.find((item) => item.id === "app-1126-016");
+  const unrelatedTask = {
+    id: "other-task",
+    applicationId: application.id,
+    applicationNumber: application.number
+  };
+  const savedApplication = { ...clone(application), taskIds: [unrelatedTask.id] };
+  const savedState = { applications: [savedApplication], tasks: [unrelatedTask] };
+  const restored = clone(base);
+  restored.tasks = [...restored.tasks.filter((task) => task.id !== "c-1126-0007"), clone(unrelatedTask)];
+  const restoredApplicationIndex = restored.applications.findIndex((item) => item.id === savedApplication.id);
+  restored.applications[restoredApplicationIndex] = clone(savedApplication);
+
+  hydrateApplicationDemoData(restored, { savedState });
+
+  assert.equal(restored.tasks.some((task) => task.id === unrelatedTask.id), true);
+  assert.equal(restored.tasks.some((task) => task.id === "c-1126-0007"), false);
+  assert.deepEqual(restored.applications[restoredApplicationIndex].taskIds, [unrelatedTask.id]);
+});
+
 test("saved pledge links outside the deal collateral are discarded and replaced with related agreements", () => {
   const input = {
     applications: [{

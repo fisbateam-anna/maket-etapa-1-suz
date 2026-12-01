@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import test from "node:test";
 import vm from "node:vm";
 import { initialData, seedTaskNumberAliases } from "../src/data.js";
+import { hydrateApplicationDemoData } from "../src/application-demo-data.js";
 
 const appSource = await readFile(new URL("../src/app.js", import.meta.url), "utf8");
 const taskId = seedTaskNumberAliases["tsk-16112026-001"];
@@ -32,7 +33,7 @@ function buildRenderSandbox() {
   const end = appSource.indexOf("\nfunction renderTaskCollateralRow", start);
   assert.notEqual(start, -1);
   assert.notEqual(end, -1);
-  vm.runInNewContext(`${appSource.slice(start, end)}\nglobalThis.api = { buildTaskCollateralGroups, renderTaskCollateralGroupedRows, toggleTaskCollateralGroup };`, context);
+  vm.runInNewContext(`${appSource.slice(start, end)}\nglobalThis.api = { buildTaskCollateralGroups, getTaskCollateralCity, renderTaskCollateralGroupedRows, toggleTaskCollateralGroup };`, context);
   return { api: context.api, state };
 }
 
@@ -122,7 +123,32 @@ test("pledge groups use the complete pledgor set and count each collateral once"
   }
 });
 
-test("both group levels are visible by default; object rows expand independently", () => {
+test("objects without a resolvable city share the explicit 'Без города' group", () => {
+  const data = hydrateApplicationDemoData(JSON.parse(JSON.stringify(initialData)));
+  const application = data.applications.find((item) => item.number === "app-1126-019");
+  assert.ok(application);
+  const collaterals = application.collateralIds.map((id) => data.collaterals.find((item) => item.id === id));
+  assert.equal(collaterals.length, 3);
+  assert.ok(collaterals.every((item) => !item.city && !item.region && !item.address));
+
+  const { api } = buildRenderSandbox();
+  assert.ok(collaterals.every((item) => api.getTaskCollateralCity(item) === "Город не указан"));
+  assert.equal(api.getTaskCollateralCity(undefined, "Без города"), "Без города");
+  const groups = api.buildTaskCollateralGroups(collaterals);
+  assert.equal(groups.length, 1);
+  assert.equal(groups[0].types.length, 1);
+  assert.equal(groups[0].types[0].cities.length, 1);
+  assert.equal(groups[0].types[0].cities[0].city, "Без города");
+  assert.equal(groups[0].types[0].cities[0].count, 3);
+  assert.equal(groups[0].types[0].cities[0].pledgeValue, 209925000);
+  assert.equal(groups[0].types[0].pledgeValue, 209925000);
+
+  const html = api.renderTaskCollateralGroupedRows({ id: application.id }, groups, null, { columnCount: 12 });
+  assert.match(html, /<strong>Город: Без города<\/strong>/);
+  assert.match(html, /3 объекта · Залоговая стоимость/);
+});
+
+test("pledgor, type and city groups expand hierarchically before object rows", () => {
   const task = initialData.tasks.find((item) => item.id === taskId);
   const collaterals = task.collateralIds.map((id) => initialData.collaterals.find((item) => item.id === id));
   const { api, state } = buildRenderSandbox();
@@ -134,6 +160,8 @@ test("both group levels are visible by default; object rows expand independently
   const typeRows = initial.match(/<tr class="task-collateral-group-row task-collateral-type-row">[\s\S]*?<\/tr>/g) || [];
   assert.equal(pledgorRows.length, groups.length);
   assert.equal(typeRows.length, groups.reduce((sum, group) => sum + group.types.length, 0));
+  const cityRows = initial.match(/<tr class="task-collateral-group-row task-collateral-city-row">[\s\S]*?<\/tr>/g) || [];
+  assert.equal(cityRows.length, groups.reduce((sum, group) => sum + group.types.reduce((typeSum, typeGroup) => typeSum + typeGroup.cities.length, 0), 0));
   assert.doesNotMatch(initial, /class="object-row"/);
   pledgorRows.forEach((row, index) => {
     const group = groups[index];
@@ -149,7 +177,8 @@ test("both group levels are visible by default; object rows expand independently
     assert.ok(row.includes(`<strong>Вид залога: ${typeGroup.type}</strong>`));
     assert.ok(row.includes(`${typeGroup.count} ${countLabel} · Залоговая стоимость ${typeGroup.pledgeValue}`));
   });
-  assert.match(initial, /task-collateral-type-row[\s\S]*?aria-expanded="false"/);
+  assert.match(initial, /task-collateral-type-row[\s\S]*?aria-expanded="true"/);
+  assert.match(initial, /task-collateral-city-row[\s\S]*?aria-expanded="false"/);
 
   api.toggleTaskCollateralGroup(task.id, groups[0].key);
   const parentCollapsed = api.renderTaskCollateralGroupedRows(task, groups, null, options);
@@ -161,11 +190,22 @@ test("both group levels are visible by default; object rows expand independently
   assert.equal((parentExpanded.match(/task-collateral-type-row/g) || []).length, 1);
   assert.match(parentExpanded, /task-collateral-pledgor-row[\s\S]*?aria-expanded="true"/);
 
-  api.toggleTaskCollateralGroup(task.id, groups[0].types[0].key);
-  const typeExpanded = api.renderTaskCollateralGroupedRows(task, groups, null, options);
-  assert.equal((typeExpanded.match(/class="object-row"/g) || []).length, groups[0].types[0].count);
-  assert.equal((typeExpanded.match(/data-object-id=/g) || []).length, groups[0].types[0].count);
+  const typeExpanded = parentExpanded;
+  assert.equal((typeExpanded.match(/task-collateral-city-row/g) || []).length, groups[0].types[0].cities.length);
+  assert.equal((typeExpanded.match(/class="object-row"/g) || []).length, 0);
   assert.match(typeExpanded, /task-collateral-type-row[\s\S]*?aria-expanded="true"/);
+
+  const cityGroup = groups[0].types[0].cities[0];
+  api.toggleTaskCollateralGroup(task.id, cityGroup.key);
+  const cityExpanded = api.renderTaskCollateralGroupedRows(task, groups, null, options);
+  assert.equal((cityExpanded.match(/class="object-row"/g) || []).length, cityGroup.count);
+  assert.equal((cityExpanded.match(/data-object-id=/g) || []).length, cityGroup.count);
+  assert.match(cityExpanded, /task-collateral-city-row[\s\S]*?aria-expanded="true"/);
+
+  api.toggleTaskCollateralGroup(task.id, cityGroup.key);
+  const cityCollapsed = api.renderTaskCollateralGroupedRows(task, groups, null, options);
+  assert.doesNotMatch(cityCollapsed, /class="object-row"/);
+  assert.match(cityCollapsed, /task-collateral-city-row[\s\S]*?aria-expanded="false"/);
 
   api.toggleTaskCollateralGroup(task.id, groups[0].types[0].key);
   const typeCollapsed = api.renderTaskCollateralGroupedRows(task, groups, null, options);

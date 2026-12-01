@@ -19,29 +19,27 @@ function latestRuleWith(selector, property) {
   return result;
 }
 
-test("task origin fields have no horizontal rules and use compact vertical spacing", () => {
-  const originRow = latestRuleWith(".task-main-origin-row", "gap");
-  const originFields = latestRuleWith(".task-main-origin-row .task-info-field", "min-height");
-
-  assert.match(originRow, /gap:\s*12px;/);
-  assert.match(originRow, /padding:\s*0;/);
-  assert.match(originRow, /border:\s*0;/);
-  assert.doesNotMatch(originRow, /border-top:\s*1px/);
-  assert.match(originFields, /min-height:\s*34px;/);
-  assert.match(originFields, /padding:\s*2px 0;/);
-  assert.match(originFields, /border:\s*0;/);
-
+test("task and application parameters render as fixed compact rows without source field or subpanels", () => {
   const rendererStart = app.indexOf("function renderTaskMainInfo(task, collaterals = getTaskCollaterals(task))");
   const rendererEnd = app.indexOf("\nfunction getTaskApplicationDealRows", rendererStart);
   const renderer = app.slice(rendererStart, rendererEnd);
-  assert.match(renderer, /renderTaskInfoField\("Источник создания"/);
-  assert.match(renderer, /renderTaskInfoField\("Родительский объект"/);
-  assert.match(renderer, /renderTaskInfoField\("Комментарий постановщика"/);
-  assert.equal((renderer.match(/renderTaskInfoField\("Источник создания"/g) || []).length, 1);
-  assert.equal((renderer.match(/renderTaskInfoField\("Родительский объект"/g) || []).length, 1);
-  assert.equal((renderer.match(/renderTaskInfoField\("Комментарий постановщика"/g) || []).length, 1);
-  assert.ok(renderer.indexOf('renderTaskInfoField("Источник создания"') < renderer.indexOf('renderTaskInfoField("Родительский объект"'));
-  assert.ok(renderer.indexOf('renderTaskInfoField("Родительский объект"') < renderer.indexOf('renderTaskInfoField("Комментарий постановщика"'));
+  assert.match(renderer, /class="task-parameters-composition"/);
+  assert.match(renderer, /class="task-parameters-client"/);
+  assert.match(renderer, /class="task-parameters-tiles[^"]*"/);
+  assert.match(renderer, /renderTaskInfoField\("Статус задачи", badge\(task\.status \|\| "-"\), \{ html: true, status: true \}\)/);
+  assert.doesNotMatch(renderer, /renderTaskInfoField\("Источник создания"/);
+  assert.doesNotMatch(renderer, /<h[1-6][^>]*>\s*Параметры (?:задачи|заявки)/);
+  assert.match(renderer, /renderTaskInfoField\("Родительский объект", parentObjectHtml/);
+  assert.match(renderer, /renderTaskInfoField\("Комментарий при постановке задачи"/);
+  assert.match(renderer, /renderTaskInfoField\("Номер заявки", applicationNumber\)/);
+  assert.doesNotMatch(renderer, /Статус заявки/);
+  assert.match(renderer, /renderTaskInfoField\("Инициатор заявки"/);
+  assert.match(renderer, /renderTaskInfoField\("Сегмент инициатора заявки"/);
+  assert.match(renderer, /renderTaskInfoField\("Суть обращения \/ комментарий заявки"/);
+  assert.doesNotMatch(renderer, /task-main-info-panel|task-application-compact-context|task-main-origin-row/);
+  assert.equal((renderer.match(/renderTaskInfoField\("Комментарий при постановке задачи"/g) || []).length, 1);
+  const tiles = latestRuleWith(".task-card-compact .task-parameters-tiles", "gap");
+  assert.match(tiles, /grid-template-columns:\s*repeat\(8,\s*minmax\(0,\s*1fr\)\)/);
 });
 
 test("blue accent stripes appear only over task collateral and inspection sections", () => {
@@ -76,9 +74,15 @@ test("collateral stripe is rendered for task cards with zero or many objects, bu
     renderRegistryColumnSettings: () => "",
     isTaskCollateralExcluded: () => false,
     canMarkTaskCollateralExcluded: () => false,
+    getCollateralObjectIdentifier: (item) => item?.profileIdentifier || item?.id || "",
+    renderTaskActiveCollateralBadge: (item) => item ? `<span class="task-active-collateral-badge">Активен: ${item.profileIdentifier || item.id}</span>` : "",
     buildTaskCollateralGroups: () => [],
     isTaskCollateralGroupExpanded: () => false,
     renderTaskCollateralGroupedRows: () => "<tr></tr>",
+    uniqueItems: (items) => [...new Set(items)],
+    getCollateral: (id) => ({ id, pledgeValue: 0 }),
+    getLatestCollateralEvaluation: () => ({}),
+    formatMoney: String,
     pluralize: () => "объект"
   };
   runInNewContext(
@@ -98,6 +102,18 @@ test("collateral stripe is rendered for task cards with zero or many objects, bu
   );
 
   assert.match(emptyTaskPanel, /task-collateral-panel[^\"]*task-main-section-stripe/);
+  assert.match(emptyTaskPanel, /В задаче пока нет связанных объектов залога/);
+  assert.doesNotMatch(emptyTaskPanel, /Выберите существующий объект залога/);
   assert.match(populatedTaskPanel, /task-collateral-info task-main-section-stripe/);
+  assert.match(populatedTaskPanel, /<div class="task-collateral-total-summary"><span>Всего: 1 объект<\/span><span>Общая залоговая стоимость:/);
+  assert.equal((populatedTaskPanel.match(/1 объект/g) || []).length, 1, "collateral count should only appear once");
+  const titleIndex = populatedTaskPanel.indexOf('<div class="panel-title">');
+  const summaryIndex = populatedTaskPanel.indexOf('class="task-collateral-total-summary"');
+  const tableIndex = populatedTaskPanel.indexOf('class="table-wrap compact-table task-collateral-table-wrap');
+  assert.ok(summaryIndex > titleIndex && summaryIndex < tableIndex, "summary should be in the title row before the table");
+  assert.match(styles, /\.task-collateral-total-summary\s*\{[^}]*font-size:\s*12px;[^}]*font-weight:\s*400;/s);
+  assert.match(styles, /\.task-collateral-total-summary\s*\{[^}]*color:\s*var\(--text\);/s);
+  assert.doesNotMatch(populatedTaskPanel, /task-collateral-total-summary[^<]*<strong>/);
   assert.doesNotMatch(applicationPanel, /task-main-section-stripe/);
+  assert.equal((applicationPanel.match(/1 объект/g) || []).length, 1, "read-only count should not duplicate the summary");
 });

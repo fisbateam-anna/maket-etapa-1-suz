@@ -287,6 +287,7 @@ test("add and remove inspection rows preserve at least one independent row", () 
   ] } };
   const context = {
     state,
+    document: { getElementById: () => null },
     getDraftApplicationPreInspections: () => state.newTask.applicationPreInspections,
     createApplicationPreInspectionRow: () => ({ completed: false, mobileAppraiserLink: "", applyScope: "application", applyValue: "" }),
     syncLegacyApplicationPreInspectionDraft: () => {},
@@ -427,7 +428,12 @@ test("saving an application normalizes a legacy all-collateral document without 
     collateralIds: ["COL-1", "COL-2"]
   };
   const context = {
-    state: { newTask: { selectedCollateralIds: ["COL-1", "COL-2"], documents: [legacy] } },
+    state: {
+      newTask: { selectedCollateralIds: ["COL-1", "COL-2"], documents: [legacy] },
+      data: { applications: [application], collaterals, tasks: [] }
+    },
+    clone: (value) => JSON.parse(JSON.stringify(value)),
+    document: { getElementById: () => null },
     window: { location: { hash: "" } },
     uniqueItems: (items) => [...new Set(items.filter(Boolean))],
     getApplication: () => application,
@@ -437,12 +443,21 @@ test("saving an application normalizes a legacy all-collateral document without 
     getApplicationType: () => "Оценка",
     getApplicationSubtype: () => "Первичная",
     getApplicationPurpose: () => "Принятие залога",
+    normalizeApplicationType: (value) => value,
+    normalizeApplicationSubtype: (_type, value) => value,
+    normalizeApplicationPurpose: (_type, _subtype, value) => value,
+    normalizeApplicationType: (value) => value,
+    normalizeApplicationSubtype: (_type, value) => value,
+    normalizeApplicationPurpose: (_type, _subtype, value) => value,
     getRole: () => ({ user: "Инициатор" }),
     getApplicationParameterValidation: () => ({}),
     showApplicationValidationToast: () => false,
     getCollateral: (id) => collaterals.find((item) => item.id === id),
     getApplicationPledgeContractOptions: () => [],
     normalizeApplicationDealsForSave: () => [],
+    syncApplicationPledgeContractsToCollaterals: () => [],
+    stripApplicationPledgeContractOrigins: (rows) => rows,
+    isTruthyFlag: (value) => value === true || value === "true" || value === 1,
     getDraftApplicationDeals: () => [],
     getContract: () => null,
     parseNumericInput: () => 0,
@@ -457,7 +472,7 @@ test("saving an application normalizes a legacy all-collateral document without 
       { value: "collateral::COL-1", label: "Объект: VIN-001" },
       { value: "collateral::COL-2", label: "Объект: квартира" }
     ],
-    persistTaskState: () => {},
+    persistTaskState: () => true,
     getApplicationCardRoute: (item) => `/app/applications/${item.id}`,
     addToast: () => {}
   };
@@ -466,6 +481,7 @@ test("saving an application normalizes a legacy all-collateral document without 
     functionSource("function normalizeDocumentTarget", "\nfunction getPrimaryDocumentTarget"),
     functionSource("function getDocumentRelationFromSelectedValues", "\nfunction updateDocumentApplyFilter"),
     functionSource("function getDocumentTargetIdsForBinding", "\nfunction deleteDocument"),
+    functionSource("function persistApplicationMutation(", "\nconst documentRules"),
     functionSource("function saveApplicationCard", "\nfunction submitNewTask")
   ].join("\n");
   vm.runInNewContext(`${documentFunctions}\nglobalThis.save = saveApplicationCard;`, context);

@@ -31,6 +31,8 @@ test("valuation route offers inspection creation only while task is in work", ()
     canUseRouteAction: (task) => task.status === "В работе",
     canSendTaskToRevision: () => false,
     getRouteValuationTaskType: () => "Единичная оценка",
+    getTaskEgrnEligibleCollaterals: () => [],
+    getTaskCollaterals: () => [],
     isInspectionTaskType: () => false,
     isMonitoringTaskType: () => false,
     isValuationTaskType: (type) => String(type).toLowerCase().includes("оцен"),
@@ -48,7 +50,7 @@ test("root page uses fresh matching cache keys for changed app and styles", () =
   const styleKey = html.match(/href="src\/styles\.css\?v=([^"]+)"/)?.[1];
   assert.ok(scriptKey);
   assert.equal(styleKey, scriptKey);
-  assert.match(scriptKey, /collateral-column-picker-compact-20261125-r1/);
+  assert.match(scriptKey, /inspection-unified-workspace-20261201-r1/);
 });
 
 test("individual result checkbox copies common values and returns to current common values when cleared", () => {
@@ -275,6 +277,7 @@ test("completion requires an effective result for every active object and comple
     getTaskCollaterals: () => [{ id: "COL-1" }, { id: "COL-2" }],
     isTaskCollateralExcluded: () => false,
     getCollateralObjectIdentifier: (collateral) => collateral.id,
+    ensureInspectionObjectDataModel: () => {},
     persistTaskState: () => {}
   }, ["getInspectionResultCompletionIssues"]);
   let validation = context.getInspectionResultCompletionIssues(task);

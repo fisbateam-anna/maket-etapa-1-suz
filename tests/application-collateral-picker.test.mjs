@@ -48,22 +48,27 @@ function createPickerContext(overrides = {}) {
 test("application collateral actions require opening the picker and enable editing only for a selected row", () => {
   const context = {
     state: { newTask: { applicationSelectedCollateralId: "" } },
-    escapeHtml: (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll('"', "&quot;")
+    escapeHtml: (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll('"', "&quot;"),
+    renderTaskActiveCollateralBadge: (item) => item ? `<span class="task-active-collateral-badge">Активен: ${item.profileIdentifier || "-"}</span>` : ""
   };
   const renderActions = extractFunction(
     appSource,
-    "function renderApplicationCollateralActions(collaterals = [], allowEdit = true)",
+    "function renderApplicationCollateralActions(collaterals = [], allowEdit = true, activeCollateral = null, application = null)",
     "\nfunction renderApplicationCollateralObjectsInfo",
     { context, exportName: "renderApplicationCollateralActions" }
   );
   const html = renderActions();
   assert.equal((html.match(/data-action="open-collateral-registry-picker"/g) || []).length, 1);
   assert.match(html, /data-context="application"/);
-  assert.match(html, /data-action="edit-application-collateral" disabled/);
+  assert.match(html, /data-action="edit-application-collateral" data-application-create="true" disabled/);
   assert.doesNotMatch(html, /data-action="open-new-collateral-form"/);
   assert.match(html, /Загрузить объекты из таблицы/);
   context.state.newTask.applicationSelectedCollateralId = "COL-1";
-  assert.match(renderActions([{ id: "COL-1" }]), /data-action="edit-application-collateral" data-collateral="COL-1"/);
+  const selectedHtml = renderActions([{ id: "COL-1", profileIdentifier: "EQ-TEST-1" }]);
+  assert.match(selectedHtml, /data-action="edit-application-collateral" data-application-create="true" data-collateral="COL-1"/);
+  assert.match(selectedHtml, /Редактировать объект залога<\/button>\s*<span class="task-active-collateral-badge">Активен: EQ-TEST-1<\/span>/);
+  const applicationHtml = renderActions([{ id: "COL-1", profileIdentifier: "EQ-TEST-1" }], true, null, { id: "APP-1" });
+  assert.match(applicationHtml, /data-action="edit-application-collateral" data-application="APP-1" data-collateral="COL-1"/);
 });
 
 test("application picker exposes the six requested filters and matching table columns", () => {

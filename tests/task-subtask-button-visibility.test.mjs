@@ -161,31 +161,41 @@ test("task split action is available only before the first transition to in prog
   }
 });
 
-test("split button is always visible, enabled only when allowed, and adjacent to return action", () => {
+test("task cards hide split and distribution actions while offering EGRN for eligible collateral", () => {
   const renderer = extractFunction(app, "getTaskRouteActionButtons");
   const context = {
-    canSplitTaskByCollateral: (task) => task.status === "Назначена",
     canUseRouteAction: (task) => task.status === "В работе",
     escapeHtml: (value) => String(value ?? ""),
     getRole: () => ({}),
     canSendTaskToRevision: () => true,
     isInspectionTaskType: () => false,
     isMonitoringTaskType: () => false,
-    isValuationTaskType: () => false
+    isValuationTaskType: () => false,
+    getTaskEgrnEligibleCollaterals: (task) => task.hasRealEstate ? [{ id: "COL-RE" }] : []
   };
   vm.runInNewContext(`${renderer}\nglobalThis.render = getTaskRouteActionButtons;`, context);
-  const assignedHtml = context.render({ id: "tsk-1", status: "Назначена" }).join("");
-  assert.match(assignedHtml, /data-action="open-subtask"[^>]*>Разделить задачу<\/button>/);
-  assert.doesNotMatch(assignedHtml, /data-action="open-subtask"[^>]*disabled/);
+  const ordinaryHtml = context.render({ id: "tsk-1", status: "Назначена", hasRealEstate: true }).join("");
+  assert.doesNotMatch(ordinaryHtml, /Разделить задачу|Передать на распределение/);
+  assert.doesNotMatch(ordinaryHtml, /Заказать выписку ЕГРН/);
+  const inProgressHtml = context.render({ id: "tsk-2", status: "В работе", hasRealEstate: true }).join("");
+  assert.match(inProgressHtml, /Вернуть на инициатора/);
+  assert.doesNotMatch(inProgressHtml, /Заказать выписку ЕГРН/);
+  assert.doesNotMatch(inProgressHtml, /Разделить задачу|Передать на распределение/);
 
-  const inProgressHtml = context.render({ id: "tsk-1", status: "В работе" }).join("");
-  assert.match(inProgressHtml, /data-action="open-subtask"[^>]*disabled[^>]*>Разделить задачу<\/button>/);
-  assert.match(inProgressHtml, /Разделить задачу<\/button><button[^>]*>Вернуть на инициатора<\/button>/);
-  assert.doesNotMatch(assignedHtml, /Создать задачу по заявке/);
+  const tabContent = app.slice(app.indexOf("function renderTaskCardTabContent("), app.indexOf("\nfunction renderTaskMainInspectionContactsGroup", app.indexOf("function renderTaskCardTabContent(")));
+  assert.match(tabContent, /renderTaskEgrnOrderAction\(task\)/);
+});
 
-  for (const status of ["Новая", "Назначена", "В работе", "Ожидание", "Отложена", "Завершена"]) {
-    assert.match(context.render({ id: "tsk-1", status }).join(""), /Разделить задачу/);
-  }
+test("EGRN order action renders in object work only when eligible collateral exists", () => {
+  const renderer = extractFunction(app, "renderTaskEgrnOrderAction");
+  const context = {
+    getTaskEgrnEligibleCollaterals: (task) => task.hasRealEstate ? [{ id: "COL-RE" }] : [],
+    escapeHtml: (value) => String(value ?? "")
+  };
+  vm.runInNewContext(`${renderer}\nglobalThis.render = renderTaskEgrnOrderAction;`, context);
+  assert.match(context.render({ id: "tsk-1", hasRealEstate: true }), /data-action="open-egrn-order" data-task="tsk-1"/);
+  assert.match(context.render({ id: "tsk-1", hasRealEstate: true }), /Заказать выписку ЕГРН/);
+  assert.equal(context.render({ id: "tsk-2", hasRealEstate: false }), "");
 });
 
 test("task header actions do not include launch-field-inspection button", () => {

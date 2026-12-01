@@ -16,20 +16,18 @@ function sourceBlock(startMarker, endMarker) {
 
 test("demo roles match the FT registry and action permission matrix", () => {
   const expected = {
-    initiator: [1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0, 0, 0],
-    verifier: [1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0],
-    appraiser: [0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    inspectionVerifier: [1, 1, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0],
-    inspector: [0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
-    registrar: [0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1, 0, 0],
-    inspectionManager: [1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1, 0, 1],
-    evaluationManager: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0],
-    evaluationManagerLevel2: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 0, 1]
+    initiator: [1, 0, 0, 0, 0, 1, 0, 1, 1, 0, 0, 0, 0],
+    verifier: [1, 1, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0],
+    appraiser: [0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    inspector: [0, 1, 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+    registrar: [0, 1, 0, 0, 1, 0, 0, 1, 1, 0, 0, 0, 1],
+    inspectionManager: [1, 1, 0, 1, 0, 1, 1, 1, 1, 0, 1, 1, 1],
+    evaluationManager: [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
   };
   const permissionKeys = [
     "appRegView", "collateralView", "evalTaskView", "inspectTaskView", "regTaskView",
     "appCreateEdit", "appDelete", "collateralCreate", "collateralEdit", "evalTaskApprove",
-    "inspectTaskApprove", "docDelete", "tasksAllView", "managerLevel1", "managerLevel2"
+    "inspectTaskApprove", "docDelete", "tasksAllView"
   ];
   const byId = new Map(roles.map((role) => [role.id, role]));
   assert.deepEqual([...byId.keys()].sort(), Object.keys(expected).sort());
@@ -37,8 +35,13 @@ test("demo roles match the FT registry and action permission matrix", () => {
     const actual = permissionKeys.map((key) => Number(Boolean(byId.get(id).permissions[key])));
     assert.deepEqual(actual, expectedValues, id);
   }
-  assert.deepEqual(byId.get("verifier").menu, ["tasksEvaluation", "applications", "collaterals"]);
-  assert.deepEqual(byId.get("inspectionVerifier").menu, ["tasksInspection", "applications", "collaterals"]);
+  assert.deepEqual(byId.get("verifier").menu, ["applications", "collaterals"]);
+  assert.equal(byId.get("verifier").permissions.appRegView, true);
+  assert.equal(byId.get("verifier").permissions.evalTaskView, false);
+  assert.equal(byId.get("evaluationManager").label, "Руководитель оценки");
+  assert.ok(roles.every((role) => !("managerLevel1" in role.permissions) && !("managerLevel2" in role.permissions)));
+  assert.ok(!byId.has("inspectionVerifier"));
+  assert.ok(!byId.has("evaluationManagerLevel2"));
 });
 
 test("application registry limits the initiator to their own applications", () => {
