@@ -34,11 +34,11 @@ test("application task grouping aggregates unique pledgors, collateral types and
 });
 
 test("creating a task from an application copies chosen collateral without removing it from the application", () => {
-  const create = sourceBlock("function submitApplicationTaskCreate(applicationId)", "\nfunction openExcludeApplicationTasks");
+  const create = sourceBlock("function submitApplicationTaskCreate(applicationId)", "\nfunction canExcludeApplicationTask");
   const collaterals = [{ id: "COL-1" }, { id: "COL-2" }];
   const application = { id: "APP-1", number: "app-1126-001", status: "В работе", collateralIds: ["COL-1", "COL-2"], taskIds: [] };
   const tasks = [];
-  const state = { modal: { type: "applicationTaskCreate", applicationId: application.id, taskType: "Единичная переоценка", selectedCollateralIds: ["COL-1"] }, taskActiveCollateral: {}, applicationTaskExclusionSelection: {} };
+  const state = { modal: { type: "applicationTaskCreate", applicationId: application.id, taskType: "Единичная переоценка", selectedCollateralIds: ["COL-1"] }, taskActiveCollateral: {} };
   const context = {
     state,
     clone: (value) => structuredClone(value),
@@ -50,11 +50,13 @@ test("creating a task from an application copies chosen collateral without remov
       applicationTaskDue: { value: "2026-12-04" }
     }[id] || null) },
     getApplication: () => application,
+    hasExplicitApplicationDealRows: (item) => Array.isArray(item?.deals) && (item.deals.length > 0 || item.dealScopeExplicit === true),
     canCreateTaskFromApplication: () => true,
     getUnifiedTaskType: (value) => value,
     taskTypes: ["Единичная переоценка"],
     uniqueItems: (items) => [...new Set(items.filter(Boolean))],
     getApplicationCollaterals: () => collaterals,
+    getApplicationActiveCollaterals: () => collaterals,
     isInspectionTaskType: () => false,
     getCollateral: (id) => collaterals.find((item) => item.id === id),
     formatTaskHistoryDate: () => "30.11.2026 10:00",
@@ -204,110 +206,234 @@ test("application collateral edit action is bound to an explicit current form co
   });
 });
 
-test("excluding the last unfinished task marks its objects, records history and completes the application", () => {
-  const exclude = sourceBlock("function excludeApplicationTasks(applicationId)", "\nfunction completeApplication(applicationId)");
-  const activeTask = { id: "c-1126-0001", status: "В работе", collateralIds: ["COL-1", "COL-2"], history: [] };
-  const secondActiveTask = { id: "c-1126-0003", status: "Назначена", collateralId: "COL-4", history: [] };
-  const alreadyDone = { id: "c-1126-0002", status: "Завершена", collateralId: "COL-3", history: [] };
-  const tasks = [activeTask, secondActiveTask, alreadyDone];
-  const application = { id: "APP-1", number: "app-1126-001", status: "В работе", taskIds: tasks.map((task) => task.id), excludedCollateralIds: [] };
-  const selectedIds = [activeTask.id, secondActiveTask.id];
-  const state = { modal: { type: "excludeApplicationTasks", applicationId: application.id, taskIds: selectedIds }, applicationTaskExclusionSelection: { [application.id]: selectedIds } };
+test("linked-task exclusion control is the last column and completed tasks are disabled", () => {
+  const table = sourceBlock("function renderApplicationLinkedTasksTable(application)", "\nfunction renderApplicationTaskConclusionToggle");
+  const tasks = [
+    { id: "c-1126-0001", status: "В работе" },
+    { id: "c-1126-0002", status: "Завершена" }
+  ];
+  const state = { applicationTaskConclusionsExpanded: {} };
+  const context = {
+    state,
+    getApplicationTasks: () => tasks,
+    canVerifierWorkOnApplication: () => true,
+    getApplicationRegistryStatus: (status) => status,
+    getTaskApplicationGroupingValues: () => ({ pledgors: "ООО Альфа", collateralTypes: "Недвижимость", cities: "Омск" }),
+    isTaskClosed: (task) => task.status === "Завершена",
+    renderApplicationTaskConclusionToggle: () => "toggle",
+    renderApplicationLinkedTaskNumberCell: (task) => task.id,
+    getTaskDisplayType: () => "Оценка",
+    escapeHtml: (value) => String(value),
+    badge: (value) => value,
+    formatRegistryDateTime: (value) => value || "-",
+    getTaskCreatedDateTime: () => "01.12.2026",
+    renderTaskConclusionSummary: () => ""
+  };
+  vm.runInNewContext(`${table}\nglobalThis.renderTable = renderApplicationLinkedTasksTable;`, context);
+  const html = context.renderTable({ id: "APP-1", status: "В работе" });
+  const exclusionHeader = html.indexOf("Исключить из дальнейшей обработки");
+  assert.ok(exclusionHeader > html.indexOf("<th class=\"application-linked-due-cell\">Срок</th>"));
+  assert.ok(!html.includes("Исключить выбранные задачи"));
+  assert.match(html, /data-application-task-exclusion[^>]*aria-label="Исключить из дальнейшей обработки"/);
+  assert.match(html, /disabled><\/td>/);
+  assert.match(html, /Завершенную задачу нельзя исключить/);
+});
+
+test("single-task exclusion opens only for a linked unfinished task", () => {
+  const block = sourceBlock("function canExcludeApplicationTask(application, task)", "\nfunction excludeApplicationTask(applicationId, taskId)");
+  const open = sourceBlock("function openExcludeApplicationTask(applicationId, taskId)", "\nfunction excludeApplicationTask(applicationId, taskId)");
+  const active = { id: "c-1126-0001", status: "В работе" };
+  const closed = { id: "c-1126-0002", status: "Завершена" };
+  const application = { id: "APP-1", status: "В работе", taskIds: [active.id, closed.id] };
+  const tasks = [active, closed];
+  const state = { modal: null };
   const context = {
     state,
     getApplication: () => application,
+    getTask: (id) => tasks.find((task) => task.id === id),
     canVerifierWorkOnApplication: () => true,
     getApplicationRegistryStatus: (status) => status,
-    uniqueItems: (items) => [...new Set(items.filter(Boolean))],
     getApplicationTasks: () => tasks,
-    getTaskCollateralIds: (task) => [...new Set([...(task.collateralIds || []), task.collateralId].filter(Boolean))],
-    isTaskClosed: (task) => task.status === "Завершена",
-    formatTaskHistoryDate: () => "30.11.2026 10:00",
-    persistApplicationMutation: (mutate) => { mutate(); return true; },
-    addTaskHistoryEvent: (task, entry) => { task.history.unshift(entry); },
-    getRole: () => ({ user: "Мария Петрова" }),
-    addApplicationHistoryEvent: (record, entry) => { record.history = [entry, ...(record.history || [])]; },
-    addToast: () => {}
+    isTaskClosed: (task) => task.status === "Завершена"
   };
-  vm.runInNewContext(`${exclude}\nglobalThis.exclude = excludeApplicationTasks;`, context);
-  context.exclude(application.id);
-
-  assert.equal(activeTask.status, "Завершена");
-  assert.deepEqual(activeTask.excludedCollateralIds, ["COL-1", "COL-2"]);
-  assert.equal(activeTask.history[0].action, "Исключение задачи из заявки");
-  assert.equal(secondActiveTask.status, "Завершена");
-  assert.deepEqual(secondActiveTask.excludedCollateralIds, ["COL-4"]);
-  assert.equal(secondActiveTask.history[0].action, "Исключение задачи из заявки");
-  assert.deepEqual(application.excludedCollateralIds, ["COL-1", "COL-2", "COL-4"]);
-  assert.equal(application.status, "Завершена");
-  assert.equal(alreadyDone.excludedCollateralIds, undefined);
+  vm.runInNewContext(`${block}\n${open}\nglobalThis.open = openExcludeApplicationTask;`, context);
+  context.open(application.id, active.id);
+  assert.deepEqual(JSON.parse(JSON.stringify(state.modal)), { type: "excludeApplicationTask", applicationId: "APP-1", taskId: active.id });
+  state.modal = null;
+  context.open(application.id, closed.id);
+  assert.equal(state.modal, null);
+  context.open(application.id, "unlinked-task");
   assert.equal(state.modal, null);
 });
 
-test("excluding a task does not finish an application while another task remains open", () => {
-  const exclude = sourceBlock("function excludeApplicationTasks(applicationId)", "\nfunction completeApplication(applicationId)");
-  const selectedTask = { id: "c-1126-0001", status: "Назначена", collateralId: "COL-1", history: [] };
-  const otherTask = { id: "c-1126-0002", status: "В работе", collateralId: "COL-2", history: [] };
-  const tasks = [selectedTask, otherTask];
-  const application = { id: "APP-1", number: "app-1126-001", status: "В работе", taskIds: tasks.map((task) => task.id) };
+test("exclusion modal identifies one task and requires a comment", () => {
+  const modal = sourceBlock("function renderExcludeApplicationTaskModal()", "\nfunction renderReassignModal");
+  const task = { id: "c-1126-0001", status: "В работе", type: "Оценка" };
+  const application = { id: "APP-1", status: "В работе", taskIds: [task.id] };
   const context = {
-    state: { modal: { type: "excludeApplicationTasks", applicationId: application.id, taskIds: [selectedTask.id] }, applicationTaskExclusionSelection: {} },
+    state: { modal: { applicationId: application.id, taskId: task.id } },
     getApplication: () => application,
-    canVerifierWorkOnApplication: () => true,
-    getApplicationRegistryStatus: (status) => status,
-    uniqueItems: (items) => [...new Set(items.filter(Boolean))],
-    getApplicationTasks: () => tasks,
-    getTaskCollateralIds: (task) => [task.collateralId],
-    isTaskClosed: (task) => task.status === "Завершена",
-    formatTaskHistoryDate: () => "30.11.2026 10:00",
-    persistApplicationMutation: (mutate) => { mutate(); return true; },
-    addTaskHistoryEvent: (task, entry) => { task.history.unshift(entry); },
-    getRole: () => ({ user: "Мария Петрова" }),
-    addApplicationHistoryEvent: () => {},
-    addToast: () => {}
+    getTask: () => task,
+    canExcludeApplicationTask: () => true,
+    escapeHtml: (value) => String(value),
+    getTaskDisplayType: (record) => record.type
   };
-  vm.runInNewContext(`${exclude}\nglobalThis.exclude = excludeApplicationTasks;`, context);
-  context.exclude(application.id);
-  assert.equal(selectedTask.status, "Завершена");
-  assert.equal(application.status, "В работе");
+  vm.runInNewContext(`${modal}\nglobalThis.renderModal = renderExcludeApplicationTaskModal;`, context);
+  const html = context.renderModal();
+  assert.match(html, /Исключить задачу из дальнейшей обработки\?/);
+  assert.match(html, /c-1126-0001 · Оценка/);
+  assert.match(html, /id="applicationTaskExclusionComment" required/);
+  assert.match(html, /data-action="cancel-exclude-application-task"/);
+  assert.match(html, /data-action="confirm-exclude-application-task"/);
 });
 
-test("failed persistence rolls back an exclusion batch on both application and task records", () => {
-  const persistence = sourceBlock("function persistApplicationMutation(mutate)", "\nconst documentRules");
-  const exclude = sourceBlock("function excludeApplicationTasks(applicationId)", "\nfunction completeApplication(applicationId)");
+test("single-task exclusion saves comment to both histories and preserves the existing close behavior", () => {
+  const exclude = sourceBlock("function excludeApplicationTask(applicationId, taskId)", "\nfunction completeApplication(applicationId)");
   const task = { id: "c-1126-0001", status: "В работе", collateralIds: ["COL-1", "COL-2"], history: [] };
-  const application = { id: "APP-1", number: "app-1126-001", status: "В работе", taskIds: [task.id], excludedCollateralIds: [] };
+  const otherTask = { id: "c-1126-0002", status: "Завершена", collateralId: "COL-3", history: [] };
+  const application = { id: "APP-1", number: "app-1126-001", status: "В работе", taskIds: [task.id, otherTask.id], excludedCollateralIds: [], history: [] };
+  const state = { modal: { type: "excludeApplicationTask", applicationId: application.id, taskId: task.id } };
+  const entries = [];
+  const context = {
+    state,
+    document: { getElementById: () => ({ value: "Объекты не подлежат дальнейшей обработке", focus() {} }) },
+    getApplication: () => application,
+    getTask: (id) => id === task.id ? task : otherTask,
+    canExcludeApplicationTask: (record, selected) => record === application && selected === task && selected.status !== "Завершена",
+    getApplicationTasks: () => [task, otherTask],
+    getTaskCollateralIds: (record) => [...new Set([...(record.collateralIds || []), record.collateralId].filter(Boolean))],
+    uniqueItems: (values) => [...new Set(values.filter(Boolean))],
+    isTaskClosed: (record) => record.status === "Завершена",
+    formatTaskHistoryDate: () => "03.12.2026 10:00",
+    getRole: () => ({ user: "Мария Петрова" }),
+    getTaskDisplayType: (record) => record.type || "Оценка",
+    persistApplicationMutation: (mutate) => { mutate(); return true; },
+    addTaskHistoryEvent: (record, entry) => record.history.unshift(entry),
+    addApplicationHistoryEvent: (record, entry) => record.history.unshift(entry),
+    getApplicationRegistryStatus: (status) => status,
+    addToast: (...args) => entries.push(args)
+  };
+  vm.runInNewContext(`${exclude}\nglobalThis.exclude = excludeApplicationTask;`, context);
+  context.exclude(application.id, task.id);
+
+  assert.equal(task.status, "Завершена");
+  assert.equal(task.excludedFromFurtherProcessing, true);
+  assert.equal(task.exclusionComment, "Объекты не подлежат дальнейшей обработке");
+  assert.deepEqual(task.excludedCollateralIds, ["COL-1", "COL-2"]);
+  assert.equal(task.history[0].action, "Исключение задачи из дальнейшей обработки");
+  assert.match(task.history[0].comment, /Объекты не подлежат дальнейшей обработке/);
+  assert.deepEqual(application.excludedCollateralIds, ["COL-1", "COL-2"]);
+  assert.equal(application.history[0].action, "Исключение задачи из дальнейшей обработки");
+  assert.match(application.history[0].comment, /Объекты не подлежат дальнейшей обработке/);
+  assert.equal(application.status, "Завершена");
+  assert.equal(otherTask.excludedFromFurtherProcessing, undefined);
+  assert.equal(state.modal, null);
+});
+
+test("blank comment and a task completed while modal was open are rejected", () => {
+  const exclude = sourceBlock("function excludeApplicationTask(applicationId, taskId)", "\nfunction completeApplication(applicationId)");
+  const task = { id: "c-1126-0001", status: "В работе", history: [] };
+  const application = { id: "APP-1", status: "В работе", taskIds: [task.id], history: [] };
+  const state = { modal: { type: "excludeApplicationTask", applicationId: application.id, taskId: task.id } };
+  let persisted = 0;
+  const warnings = [];
+  const context = {
+    state,
+    document: { getElementById: () => ({ value: "", focus() {} }) },
+    getApplication: () => application,
+    getTask: () => task,
+    canExcludeApplicationTask: (_record, selected) => selected.status !== "Завершена",
+    addToast: (title) => warnings.push(title),
+    persistApplicationMutation: (mutate) => { persisted += 1; mutate(); return true; }
+  };
+  vm.runInNewContext(`${exclude}\nglobalThis.exclude = excludeApplicationTask;`, context);
+  context.exclude(application.id, task.id);
+  assert.equal(persisted, 0);
+  assert.equal(task.excludedFromFurtherProcessing, undefined);
+  assert.equal(state.modal.type, "excludeApplicationTask");
+  assert.equal(warnings[0], "Укажите комментарий");
+
+  task.status = "Завершена";
+  context.exclude(application.id, task.id);
+  assert.equal(persisted, 0);
+  assert.equal(task.excludedFromFurtherProcessing, undefined);
+  assert.equal(state.modal, null);
+  assert.equal(warnings[1], "Задача не исключена");
+});
+
+test("excluding one task leaves the application open while another task remains active", () => {
+  const exclude = sourceBlock("function excludeApplicationTask(applicationId, taskId)", "\nfunction completeApplication(applicationId)");
+  const selected = { id: "c-1126-0001", status: "Назначена", collateralId: "COL-1", history: [] };
+  const remaining = { id: "c-1126-0002", status: "В работе", collateralId: "COL-2", history: [] };
+  const tasks = [selected, remaining];
+  const application = { id: "APP-1", number: "app-1126-001", status: "В работе", taskIds: tasks.map((task) => task.id), history: [] };
+  const state = { modal: { type: "excludeApplicationTask", applicationId: application.id, taskId: selected.id } };
+  const context = {
+    state,
+    document: { getElementById: () => ({ value: "Задача больше не требуется", focus() {} }) },
+    getApplication: () => application,
+    getTask: (id) => tasks.find((task) => task.id === id),
+    canExcludeApplicationTask: (_record, task) => task === selected && !["Завершена"].includes(task.status),
+    getApplicationTasks: () => tasks,
+    getTaskCollateralIds: (task) => [task.collateralId],
+    uniqueItems: (values) => [...new Set(values.filter(Boolean))],
+    isTaskClosed: (task) => task.status === "Завершена",
+    formatTaskHistoryDate: () => "03.12.2026 10:00",
+    getRole: () => ({ user: "Мария Петрова" }),
+    getTaskDisplayType: () => "Оценка",
+    persistApplicationMutation: (mutate) => { mutate(); return true; },
+    addTaskHistoryEvent: (task, event) => task.history.unshift(event),
+    addApplicationHistoryEvent: (record, event) => record.history.unshift(event),
+    getApplicationRegistryStatus: (status) => status,
+    addToast: () => {}
+  };
+  vm.runInNewContext(`${exclude}\nglobalThis.exclude = excludeApplicationTask;`, context);
+  context.exclude(application.id, selected.id);
+  assert.equal(selected.status, "Завершена");
+  assert.equal(application.status, "В работе");
+  assert.equal(remaining.status, "В работе");
+});
+
+test("failed exclusion persistence rolls back task, application and histories", () => {
+  const persistence = sourceBlock("function persistApplicationMutation(mutate)", "\nconst documentRules");
+  const exclude = sourceBlock("function excludeApplicationTask(applicationId, taskId)", "\nfunction completeApplication(applicationId)");
+  const task = { id: "c-1126-0001", status: "В работе", collateralIds: ["COL-1", "COL-2"], history: [] };
+  const application = { id: "APP-1", number: "app-1126-001", status: "В работе", taskIds: [task.id], excludedCollateralIds: [], history: [] };
   const state = {
     data: { applications: [application], tasks: [task], collaterals: [] },
-    modal: { type: "excludeApplicationTasks", applicationId: application.id, taskIds: [task.id] },
-    applicationTaskExclusionSelection: { [application.id]: [task.id] }
+    modal: { type: "excludeApplicationTask", applicationId: application.id, taskId: task.id }
   };
+  let comment = "Операция отменена";
   const context = {
     state,
     clone: (value) => structuredClone(value),
     persistTaskState: () => false,
     getApplication: () => state.data.applications.find((item) => item.id === application.id),
-    canVerifierWorkOnApplication: () => true,
+    getTask: (id) => state.data.tasks.find((item) => item.id === id),
+    canExcludeApplicationTask: (_application, selected) => Boolean(selected && selected.status !== "Завершена"),
     getApplicationRegistryStatus: (value) => value,
-    uniqueItems: (items) => [...new Set(items.filter(Boolean))],
     getApplicationTasks: (record) => record.taskIds.map((id) => state.data.tasks.find((item) => item.id === id)).filter(Boolean),
     getTaskCollateralIds: (record) => [...new Set([...(record.collateralIds || []), record.collateralId].filter(Boolean))],
     isTaskClosed: (record) => record.status === "Завершена",
     formatTaskHistoryDate: () => "30.11.2026 10:00:00",
+    document: { getElementById: () => ({ get value() { return comment; }, focus() {} }) },
+    uniqueItems: (items) => [...new Set(items.filter(Boolean))],
+    getTaskDisplayType: () => "Оценка",
     addTaskHistoryEvent: (record, entry) => record.history.unshift(entry),
     getRole: () => ({ user: "Ольга Верификатор" }),
     addApplicationHistoryEvent: (record, entry) => { record.history = [entry, ...(record.history || [])]; },
     addToast: () => {}
   };
-  vm.runInNewContext(`${persistence}\n${exclude}\nglobalThis.exclude = excludeApplicationTasks;`, context);
-  context.exclude(application.id);
+  vm.runInNewContext(`${persistence}\n${exclude}\nglobalThis.exclude = excludeApplicationTask;`, context);
+  context.exclude(application.id, task.id);
 
   assert.equal(state.data.applications[0].status, "В работе");
   assert.deepEqual(state.data.applications[0].excludedCollateralIds, []);
   assert.equal(state.data.tasks[0].status, "В работе");
   assert.equal(state.data.tasks[0].excludedCollateralIds, undefined);
   assert.deepEqual(state.data.tasks[0].history, []);
-  assert.equal(state.modal.type, "excludeApplicationTasks");
+  assert.deepEqual(state.data.applications[0].history, []);
+  assert.equal(state.modal.type, "excludeApplicationTask");
 });
 
 test("application completion is rejected until all linked tasks are closed", () => {

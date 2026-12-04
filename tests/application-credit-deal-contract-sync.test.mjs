@@ -26,11 +26,12 @@ test("application parameters expose new-credit, problem debt and verifier fields
   assert.match(renderer, /Срок кредита, мес/);
   assert.match(renderer, /state\.newTask\.applicationPurpose === "Проблемный актив"/);
   assert.match(renderer, /Размер общей задолженности/);
-  assert.match(renderer, /data-new-task-field="verifier"/);
+  assert.match(renderer, /Верификатор<input id="newTaskVerifier"[^>]*readonly aria-readonly="true"/);
+  assert.doesNotMatch(renderer, /newTaskVerifier<select|data-new-task-field="verifier"/);
   for (const field of ["newCredit", "creditProgram", "creditAmount", "creditCurrency", "creditTermMonths", "totalDebt", "verifier"]) {
     assert.match(builder, new RegExp(`${field}(?:\\s|:|,)`));
   }
-  assert.match(appSource, /function getApplicationVerifierOptions\(value = ""\)[\s\S]*uniqueItems\(\[\.\.\.employees, value\]/);
+  assert.doesNotMatch(appSource, /getApplicationVerifierOptions/);
 });
 
 test("task parameters use fixed field rows and task cards have a separate contracts tab", () => {
@@ -113,10 +114,12 @@ test("a new pledge agreement can be added to an object without an existing agree
   ]);
   assert.deepEqual(JSON.parse(JSON.stringify(context.saveLinks([{ number: "ZL-NEW", date: "2026-11-26", collateralIds: ["COL-1"] }], [], []))), []);
 
-  const table = sourceBlock("function renderApplicationDealsTable(rows, selectedCollaterals, contractOptions, productOptions)", "\nfunction getApplicationPreInspection");
+  const table = sourceBlock("function renderApplicationDealsTable(rows, selectedCollaterals, contractOptions, productOptions, canChangeInclusion = true)", "\nfunction getApplicationPreInspection");
   const tableContext = {
     APPLICATION_DEAL_COLUMNS: ["Продукт", "Номер кредитного договора", "Дата кредитного договора", "Сумма/лимит", "Валюта"],
     getApplicationClientCreditContracts: () => [],
+    ensureApplicationClientCreditDealRows: () => {},
+    state: { newTask: { dealClientName: "", dealClientInn: "" } },
     createDraftApplicationDeal: () => ({ pledgeContractLinks: [] }),
     getContract: () => null,
     getContractByNumber: () => null,
@@ -143,10 +146,12 @@ test("task collateral contract tab aggregates and de-duplicates rows from all ta
     ]
   };
   const context = {
+    hasExplicitApplicationDealRows: () => false,
     getCollateralContractTableRows: (collateral) => rowsByCollateral[collateral.id] || [],
     escapeHtml: (value) => String(value ?? ""),
     formatRegistryDateTime: (value) => value || "-",
-    formatCollateralContractAmount: (value) => String(value)
+    formatCollateralContractAmount: (value) => String(value),
+    renderApplicationDealLinkIndicator: (row) => `<input type="checkbox" ${row.includedInApplication ? "checked" : ""} disabled>`
   };
   vm.runInNewContext(`${aggregator}\n${renderer}\nglobalThis.getRows = getTaskCollateralContractRows; globalThis.renderTab = renderTaskCollateralContractsTab;`, context);
   const rows = context.getRows([{ id: "COL-1" }, { id: "COL-2" }]);
@@ -155,4 +160,48 @@ test("task collateral contract tab aggregates and de-duplicates rows from all ta
   assert.match(html, /CR-1/);
   assert.match(html, /ZL-2/);
   assert.equal((html.match(/<tr>/g) || []).length, 3);
+});
+
+test("task contracts tab shows the application relation as a readonly checkbox", () => {
+  const aggregator = sourceBlock("function getTaskCollateralContractRows(collaterals = [])", "\nfunction renderTaskCollateralContractsTab");
+  const renderer = sourceBlock("function renderTaskCollateralContractsTab(collaterals = [])", "\nfunction renderCollateralPledgors");
+  const rowsByContract = {
+    "CR-1": [{ product: "Кредит", creditContractNumber: "CR-1", pledgeContractNumber: "ZL-1", pledgeContractStatus: "Активен", amount: 100, currency: "RUB" }],
+    "CR-2": [{ product: "Кредит", creditContractNumber: "CR-2", pledgeContractNumber: "ZL-2", pledgeContractStatus: "Активен", amount: 200, currency: "RUB" }],
+    "CR-ID": [{ product: "Кредит", creditContractNumber: "CR-ID", pledgeContractNumber: "", pledgeContractDate: "", pledgeContractStatus: "", amount: 300, currency: "RUB" }]
+  };
+  const taskDeals = [
+    { contractNumber: "CR-1", includedInApplication: true, pledgeContractLinks: [] },
+    { contractNumber: "CR-2", includedInApplication: false, pledgeContractLinks: [] },
+    { contractId: "CR-ID", includedInApplication: true, pledgeContractLinks: [] }
+  ];
+  const context = {
+    getTaskApplication: () => ({ deals: taskDeals }),
+    getTaskContracts: () => [],
+    getTaskApplicationDealRows: (task) => task.applicationDealsSnapshot || taskDeals,
+    hasExplicitApplicationDealRows: () => true,
+    getCollateralContractTableRows: (collateral) => rowsByContract[collateral.contractNumber] || [],
+    normalizeApplicationPledgeContractLinks: (links) => links || [],
+    getApplicationDealContract: () => null,
+    normalizeCollateralContractProduct: (value) => value,
+    getCollateral: () => null,
+    escapeHtml: (value) => String(value ?? ""),
+    formatRegistryDateTime: (value) => value || "-",
+    formatCollateralContractAmount: (value) => String(value),
+    renderApplicationDealLinkIndicator: (row, mode) => `<input class="application-deal-include-checkbox ${mode === "task" ? "is-readonly" : ""}" type="checkbox" ${row.includedInApplication ? "checked" : ""} disabled>`
+  };
+  vm.runInNewContext(`${aggregator}\n${renderer}\nglobalThis.render = renderTaskCollateralContractsTab;`, context);
+
+  const html = context.render([
+    { id: "COL-1", contractNumber: "CR-1" },
+    { id: "COL-2", contractNumber: "CR-2" },
+    { id: "COL-3", contractNumber: "CR-ID" }
+  ], { id: "TSK-1", applicationDealsSnapshot: taskDeals });
+
+  const headers = Array.from(html.matchAll(/<th>(.*?)<\/th>/g), (match) => match[1]);
+  assert.deepEqual(headers, ["Продукт", "Номер кредитного договора", "Дата кредитного договора", "Договор залога", "Дата договора залога", "Сумма/лимит", "Валюта", "Связан с заявкой"]);
+  assert.match(html, /CR-1[\s\S]*?class="application-deal-include-checkbox is-readonly" type="checkbox" checked disabled/);
+  assert.match(html, /CR-2[\s\S]*?class="application-deal-include-checkbox is-readonly" type="checkbox"\s+disabled/);
+  assert.match(html, /CR-ID[\s\S]*?class="application-deal-include-checkbox is-readonly" type="checkbox" checked disabled/);
+  assert.match(context.render([], { id: "TSK-1", applicationDealsSnapshot: [] }), /<td colspan="8">/);
 });

@@ -4,6 +4,7 @@ import test from "node:test";
 import vm from "node:vm";
 
 const appSource = await readFile(new URL("../src/app.js", import.meta.url), "utf8");
+const stylesSource = await readFile(new URL("../src/styles.css", import.meta.url), "utf8");
 
 function extractFunction(startMarker, endMarker, context, exportName) {
   const start = appSource.indexOf(startMarker);
@@ -49,8 +50,10 @@ test("task collateral table uses pledge number, required columns and exclusion a
     previous = position;
   }
   assert.doesNotMatch(columnDefinitions, /Залогодатель/);
-  assert.match(appSource, /excluded: \{ key: "excluded", label: "Исключен"/);
+  assert.match(appSource, /excluded: \{ key: "excluded", label: "Исключить из дальнейшей обработки", width: 136 \}/);
   assert.match(appSource, /remove: \{ key: "remove", label: "Действия"/);
+  assert.match(stylesSource, /\.task-collateral-info \[data-task-collateral-column="excluded"\]\s*\{\s*width:\s*136px;/);
+  assert.match(stylesSource, /\.application-task-exclusion-cell\s*\{\s*width:\s*155px;/);
 
   const baseColumns = [
     ["number", 85], ["identifier", 130], ["subtype", 145], ["name", 175], ["address", 155], ["pledgeContract", 135],
@@ -76,7 +79,10 @@ test("task collateral table uses pledge number, required columns and exclusion a
     formatShortMoney: (value) => String(value),
     formatRegistryDateTime: (value) => value,
     isTaskCollateralExcluded: () => false,
-    getTaskCollateralColumns: ({ showExclusionColumn } = {}) => [...baseColumns, ...(showExclusionColumn ? [{ key: "excluded", width: 68 }] : [])],
+    getTaskApplication: () => null,
+    isTaskClosed: () => false,
+    isApplicationCollateralExcluded: () => false,
+    getTaskCollateralColumns: ({ showExclusionColumn } = {}) => [...baseColumns, ...(showExclusionColumn ? [{ key: "excluded", width: 136 }] : [])],
     getTaskCollateralVisibleColumns: (options) => rowContext.getTaskCollateralColumns(options),
     renderTaskCollateralVisibleCells: (columns, cells) => columns.map(({ key }) => cells[key]).join("")
   };
@@ -97,7 +103,7 @@ test("task collateral table uses pledge number, required columns and exclusion a
 
   const singleObjectHtml = renderRow({ id: "TSK-1" }, { id: "COL-1" }, null, { canMarkExcluded: false, showExclusionColumn: true });
   assert.match(singleObjectHtml, /task-collateral-excluded-cell/);
-  assert.match(singleObjectHtml, /type="checkbox"[^>]*disabled/);
+  assert.match(singleObjectHtml, /type="checkbox"[^>]*aria-label="Исключить из дальнейшей обработки"[^>]*disabled/);
 });
 
 test("full money and pledge-contract formatters retain precision and date", () => {

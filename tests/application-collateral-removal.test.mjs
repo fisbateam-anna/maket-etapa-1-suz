@@ -47,6 +47,9 @@ test("application collateral rows get a rightmost remove action only in unsent a
   const rowContext = {
     escapeHtml,
     isTaskCollateralExcluded: () => false,
+    getTaskApplication: () => null,
+    isTaskClosed: () => false,
+    isApplicationCollateralExcluded: () => false,
     getLatestCollateralEvaluation: () => ({ market: 20, pledge: 15 }),
     getEvaluationFairValue: () => 12,
     getCollateralSuzNumber: () => "ZLG-1",
@@ -65,7 +68,7 @@ test("application collateral rows get a rightmost remove action only in unsent a
     state: {},
     getTaskCollateralColumns: ({ showExclusionColumn, allowApplicationRemove } = {}) => [
       ...Array.from({ length: 12 }, (_, index) => ({ key: `column-${index}`, width: 100 })),
-      ...(showExclusionColumn ? [{ key: "excluded", width: 68 }] : []),
+      ...(showExclusionColumn ? [{ key: "excluded", width: 136 }] : []),
       ...(allowApplicationRemove ? [{ key: "remove", width: 48 }] : [])
     ],
     getTaskCollateralVisibleColumns: (options) => rowContext.getTaskCollateralColumns(options),
@@ -235,6 +238,7 @@ test("removed collateral stays out after saving and re-opening a draft applicati
     getApplicationCollaterals: (item) => item.collateralIds.map((id) => collateralRecords.find((collateral) => collateral.id === id)).filter(Boolean),
     getApplicationContracts: () => [],
     getApplicationDealRows: (item) => item.deals || [],
+    hasExplicitApplicationDealRows: (item) => Array.isArray(item?.deals) && (item.deals.length > 0 || item.dealScopeExplicit === true),
     getApplicationClientName: (item) => item.clientName,
     getApplicationInn: (item) => item.participantInn,
     getApplicationProducts: (item) => item.products || [],

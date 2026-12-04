@@ -10,7 +10,10 @@ const end = appSource.indexOf("\nfunction renderTaskApplicationDealsTable", star
 assert.ok(start >= 0 && end > start, "task-deal row selector must exist");
 
 const context = {
+  hasExplicitApplicationDealRows: (application) => Array.isArray(application?.deals)
+    && (application.deals.length > 0 || application.dealScopeExplicit === true),
   getApplicationDealRows: (application) => application?.deals || [],
+  getTaskApplicationDealScopeRows: (task, application) => task?.applicationDealsSnapshot || application?.deals || [],
   normalizeApplicationPledgeContractLinks: (links = []) => links || [],
   normalizeApplicationDealRow: (row) => row,
   uniqueItems: (items) => [...new Set(items)]

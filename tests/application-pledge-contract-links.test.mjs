@@ -119,12 +119,14 @@ test("previously grouped selections remain selected as separate collateral optio
 
 test("application deal table appends the pledge selector and preserves multi-selection", () => {
   const pickerSource = extractBetween(appSource, "function renderApplicationDealPledgeContractPicker(row, index, collaterals)", "\nfunction renderApplicationDealsTable");
-  const tableSource = extractBetween(appSource, "function renderApplicationDealsTable(rows, selectedCollaterals, contractOptions, productOptions)", "\nfunction getApplicationPreInspection");
+  const tableSource = extractBetween(appSource, "function renderApplicationDealsTable(rows, selectedCollaterals, contractOptions, productOptions, canChangeInclusion = true)", "\nfunction getApplicationPreInspection");
   const option = { number: "ZL-26/10", date: "2026-10-01", collateralId: "COL-1", collateralIds: ["COL-1"], key: '["zl-26/10","2026-10-01",["COL-1"]]', label: "COL-1 · ZL-26/10 · от 2026-10-01" };
   const sandbox = {
     APPLICATION_DEAL_COLUMNS: ["Продукт", "Номер кредитного договора", "Дата кредитного договора", "Сумма/лимит", "Валюта"],
     getApplicationPledgeContractOptions: () => [option],
     getApplicationClientCreditContracts: () => [],
+    ensureApplicationClientCreditDealRows: () => {},
+    state: { newTask: { dealClientName: "", dealClientInn: "" } },
     getContract: () => null,
     getContractByNumber: () => null,
     normalizeApplicationPledgeContractLinks: (links) => links || [],
@@ -145,9 +147,9 @@ test("application deal table appends the pledge selector and preserves multi-sel
   const table = sandbox.renderTable([selectedRow], [{ id: "COL-1" }], "", "");
   const header = table.match(/<thead><tr>(.*?)<\/tr>/s)?.[1] || "";
   const headers = Array.from(header.matchAll(/<th>(.*?)<\/th>/g), (match) => match[1]);
-  assert.deepEqual(headers, ["Продукт", "Номер кредитного договора", "Дата кредитного договора", "Сумма/лимит", "Валюта", "Договоры залога", ""]);
+  assert.deepEqual(headers, ["Продукт", "Номер кредитного договора", "Дата кредитного договора", "Сумма/лимит", "Валюта", "Договоры залога", "Связан с заявкой", ""]);
   assert.match(table, /data-application-deal-field="pledgeContractLinks"/);
-  assert.match(table, /data-action="remove-application-deal"/);
+  assert.doesNotMatch(table, /data-action="remove-application-deal"/);
 });
 
 test("pledge contract picker escapes the table clipping area and keeps a viewport-bounded scroll panel", () => {

@@ -47,7 +47,8 @@ test("legacy task-level visit values and results migrate to per-object records o
     enabled: true,
     dateTime: "2026-11-25T10:30",
     address: "Фактический адрес",
-    executor: "Иванов"
+    executor: "Иванов",
+    executorPhone: ""
   });
   assert.deepEqual(jsonClone(task.inspectionResolutions["COL-1"]), {
     individualResult: true,
@@ -141,18 +142,21 @@ test("workbench header separates context and helper text and omits the inline se
 });
 
 test("bulk modal has separate factual and resolution sections and explicit button types", () => {
-  const source = extract("renderInspectionBulkUpdateModal", "openInspectionBulkUpdate");
+  const source = `const INSPECTION_EXECUTOR_MANUAL_VALUE = "__manual__";\n${extract("renderInspectionExecutorAssignmentFields", "ensureInspectionActualIndividualModel")}\n${extract("renderInspectionBulkUpdateModal", "openInspectionBulkUpdate")}`;
   const context = run(source, {
     state: { modal: { taskId: "s-1" } },
     getTask: () => ({ id: "s-1" }),
     getInspectionWorkspaceState: () => ({ selectedIds: ["COL-1"] }),
     getInspectionActiveCollaterals: () => [{ id: "COL-1" }],
     getCollateral: () => ({ id: "COL-1", type: "Недвижимость" }),
+    getInspectionCommonExecutorOptions: () => [],
+    isMobileAssessorInspectionTask: () => true,
     isRealEstateCollateralType: (type) => type === "Недвижимость",
     escapeHtml: (value) => String(value ?? ""),
     getInspectionResolutionResultOptions: () => ["Положительный", "Отрицательный"],
     INSPECTION_PROBLEM_MARKER_OPTIONS: ["обременение"],
-    renderTaskMultiSelectField: ({ label, attrs }) => `<div ${attrs || ""}>${label}</div>`
+    renderTaskMultiSelectField: ({ label, attrs }) => `<div ${attrs || ""}>${label}</div>`,
+    renderTaskFormGrid: (fields, className) => '<div class="' + className + '">' + fields.map((field) => '<label ' + (field.attrs || '') + '>' + field.label + '</label>').join('') + '</div>'
   }, ["renderInspectionBulkUpdateModal"]);
   const html = context.renderInspectionBulkUpdateModal();
   assert.match(html, /Фактические параметры осмотра/);
@@ -179,7 +183,9 @@ test("bulk submission forwards the existing factual and resolution fields withou
     '[data-inspection-bulk-mode]': "replace",
     '[data-inspection-bulk-field="dateTime"]': "2026-12-03T10:30",
     '[data-inspection-bulk-field="address"]': "Новосибирск, ул. Станционная, 30а",
-    '[data-inspection-bulk-field="executor"]': "Дмитрий Орлов",
+    '[data-inspection-bulk-field="executorSource"]': "__manual__",
+    '[data-inspection-bulk-field="executorName"]': "Дмитрий Орлов",
+    '[data-inspection-bulk-field="executorPhone"]': "+7 913 123-45-67",
     '[data-inspection-bulk-field="resolutionResult"]': "Положительный",
     '[data-inspection-bulk-field="resultComment"]': "Объект осмотрен",
     '[data-inspection-bulk-file="actFile"]': { files: [{ name: "act.pdf" }] },
@@ -187,13 +193,15 @@ test("bulk submission forwards the existing factual and resolution fields withou
   };
   const fields = {};
   const task = { id: "s-1" };
-  const context = run(extract("submitInspectionBulkUpdate", "updateInspectionBulkFileInput"), {
+  const context = run(`const INSPECTION_EXECUTOR_MANUAL_VALUE = "__manual__";\n${extract("submitInspectionBulkUpdate", "updateInspectionBulkFileInput")}`, {
     document: {
       querySelector: (selector) => values[selector]?.files ? values[selector] : { value: values[selector] ?? "" },
       querySelectorAll: () => [{ value: "обременение" }]
     },
     state: { modal: { taskId: "s-1" } },
     getTask: () => task,
+    getCollateral: (id) => ({ id }),
+    getInspectionCommonExecutorContacts: () => [],
     getInspectionWorkspaceState: () => ({ selectedIds: ["COL-1", "COL-2"] }),
     applyInspectionBulkUpdate: (_task, ids, next, mode) => {
       fields.ids = ids;
@@ -210,7 +218,7 @@ test("bulk submission forwards the existing factual and resolution fields withou
   assert.deepEqual(JSON.parse(JSON.stringify(fields.values)), {
     dateTime: "2026-12-03T10:30",
     address: "Новосибирск, ул. Станционная, 30а",
-    executor: "Дмитрий Орлов",
+    executorAssignment: { mode: "manual", name: "Дмитрий Орлов", phone: "+7 913 123-45-67" },
     actFile: "act.pdf",
     technicalPlanFile: "plan.pdf",
     resolutionResult: "Положительный",
@@ -295,6 +303,9 @@ test("inspection workbench separates collateral and visit addresses and omits EG
   const context = run(extract("renderInspectionWorkbenchObjectRows", "renderTaskMainInspectionContactsGroup"), {
     getInspectionActualParametersForCollateral: () => ({ address: "Адрес места осмотра", dateTime: "2026-12-01T10:00", executor: "Иванов" }),
     getInspectionWorkbenchObjectState: () => ({ state: "missing", stateLabel: "Результат не задан" }),
+    getInspectionRequestStatusTone: () => "",
+    getInspectionRequestStatusLabel: () => "Не отправлен",
+    getInspectionExecutorContact: () => ({ name: "Иванов" }),
     getCollateralObjectIdentifier: () => "ID-1",
     getCollateralName: () => "Склад",
     getTaskCollateralPledgeContractText: () => "ZL-1",
@@ -310,7 +321,7 @@ test("inspection workbench separates collateral and visit addresses and omits EG
     { selectedIds: new Set(), expandedIds: new Set(["COL-1"]) }
   );
   assert.ok(html.indexOf("Адрес объекта") < html.indexOf("Адрес места осмотра"));
-  assert.match(html, /colspan="10"/);
+  assert.match(html, /colspan="11"/);
   assert.doesNotMatch(html, /Заказать выписку ЕГРН/);
   assert.match(app, /<th>Адрес объекта<\/th><th>Адрес проведения осмотра<\/th><th>Дата и время посещения<\/th>/);
   assert.match(styles, /\.collateral-photo-attach\s*\{\s*display:\s*inline-flex;\s*width:\s*max-content;/);
@@ -365,6 +376,8 @@ test("bulk update changes only selected objects and honors fill-empty mode", () 
     getTaskCollaterals: () => collaterals,
     getInspectionActiveCollaterals: (_task, values = collaterals) => values.filter((item) => item.id !== "COL-X"),
     uniqueItems: (values) => [...new Set(values)],
+    getInspectionExecutorContact: () => null,
+    getInspectionExecutorContactOptions: () => [],
     clone: jsonClone,
     addTaskHistoryEvent: (owner, event, options = {}) => {
       history.push(event);
@@ -377,7 +390,7 @@ test("bulk update changes only selected objects and honors fill-empty mode", () 
   const result = context.applyInspectionBulkUpdate(task, ["COL-1", "COL-2"], {
     dateTime: "2026-11-30T09:00",
     address: "Новосибирск, ул. Ленина, 10",
-    executor: "Мария Петрова",
+    executorAssignment: { mode: "manual", name: "Мария Петрова", phone: "+7 900 000-00-01" },
     resolutionResult: "Отрицательный",
     resultComment: "Есть замечания",
     markers: ["обременение"]
@@ -385,13 +398,15 @@ test("bulk update changes only selected objects and honors fill-empty mode", () 
 
   assert.deepEqual(jsonClone(result), {
     updated: 2,
-    fields: ["dateTime", "address", "executor", "resolutionResult", "resultComment", "markers"]
+    fields: ["dateTime", "address", "executorAssignment", "resolutionResult", "resultComment", "markers"]
   });
   assert.equal(task.inspectionActualByCollateral["COL-1"].address, "Сохраненный адрес");
   assert.equal(task.inspectionResolutions["COL-1"].resolutionResult, "Положительный");
   assert.equal(task.inspectionActualByCollateral["COL-2"].address, "Новосибирск, ул. Ленина, 10");
-  assert.equal(task.inspectionActualByCollateral["COL-2"].executor, "Мария Петрова");
   assert.equal(task.inspectionResolutions["COL-2"].resolutionResult, "Отрицательный");
+  assert.equal(task.inspectionActualByCollateral["COL-2"].executor, "");
+  assert.equal(task.inspectionExecutorAssignments["COL-1"].name, "Мария Петрова");
+  assert.equal(task.inspectionExecutorAssignments["COL-2"].name, "Мария Петрова");
   assert.deepEqual(jsonClone(task.inspectionResolutions["COL-2"].markers), ["обременение"]);
   assert.equal(task.inspectionActualByCollateral["COL-3"], undefined);
   assert.equal(history.length, 1);

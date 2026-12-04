@@ -101,7 +101,7 @@ test("failed EGRN persistence restores history and keeps the order dialog open",
 });
 
 test("empty credit-program dictionary falls back to manual entry without invented values", () => {
-  const renderer = sourceBlock("function getApplicationCreditProgramOptions(", "\nfunction getApplicationVerifierOptions");
+  const renderer = sourceBlock("function getApplicationCreditProgramOptions(", "\nfunction renderApplicationRegistryNumberCell");
   const context = {
     state: { data: { creditPrograms: [] } },
     uniqueItems: (items) => [...new Set(items.filter(Boolean))],

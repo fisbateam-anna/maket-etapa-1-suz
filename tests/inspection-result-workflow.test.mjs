@@ -45,12 +45,12 @@ test("valuation route offers inspection creation only while task is in work", ()
   assert.doesNotMatch(context.getTaskRouteActionButtons({ type: "Единичная оценка", status: "Назначена" }).join(""), /Создать задачу на осмотр/);
 });
 
-test("root page uses fresh matching cache keys for changed app and styles", () => {
+test("root page cache-busts the changed application script and stylesheet", () => {
   const scriptKey = html.match(/src="src\/app\.js\?v=([^"]+)"/)?.[1];
   const styleKey = html.match(/href="src\/styles\.css\?v=([^"]+)"/)?.[1];
   assert.ok(scriptKey);
-  assert.equal(styleKey, scriptKey);
-  assert.match(scriptKey, /inspection-unified-workspace-20261201-r1/);
+  assert.equal(styleKey, "contact-name-task-deal-link-20261204");
+  assert.equal(scriptKey, "contact-name-task-deal-link-20261204");
 });
 
 test("individual result checkbox copies common values and returns to current common values when cleared", () => {
@@ -94,7 +94,7 @@ test("individual result checkbox copies common values and returns to current com
 test("inspection method appears in reassign/subtask modals only for inspection task context", () => {
   const reassign = extract("renderReassignModal", "renderInspectionVisitMethodField");
   const subtask = extract("renderSubtaskModal", "renderReassignModal");
-  assert.match(reassign, /isInspectionTaskType\(task\.type\)[\s\S]*renderInspectionVisitMethodField\("reassignInspectionMethod"/);
+  assert.match(reassign, /isInspectionWorkTaskType\(task\.type\)[\s\S]*renderInspectionVisitMethodField\("reassignInspectionMethod"/);
   assert.match(subtask, /isInspectionTaskType\(parent\.type\)[\s\S]*renderInspectionVisitMethodField\("subtaskInspectionMethod"/);
   const modal = extract("renderModal", "renderDeferTaskModal");
   assert.match(modal, /isInspection && isValuationTaskType\(parent\?\.type\)/);
@@ -140,6 +140,7 @@ test("inspection follow-up from valuation carries the same application and colla
     isTaskClosed: () => false,
     getTaskApplicationNumber: (task) => task.applicationNumber,
     getTaskCollaterals: () => [{ id: "COL-1" }, { id: "COL-2" }],
+    isTaskCollateralExcludedFromActiveWork: () => false,
     isInspectionTaskType: (type) => String(type).includes("осмотр"),
     isValuationTaskType: (type) => String(type).includes("оцен"),
     normalizeInspectionVisitMethod: (value) => value,

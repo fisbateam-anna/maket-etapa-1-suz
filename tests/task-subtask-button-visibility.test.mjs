@@ -32,6 +32,7 @@ function createTaskAccessContext(task) {
     getApplicationByNumber: (number) => application?.number === number ? application : null,
     getTaskCollaterals: (current) => current.collaterals || [],
     isTaskCollateralExcluded: (current, id) => (current.excludedCollateralIds || []).includes(id),
+    isTaskCollateralExcludedFromActiveWork: () => false,
     isTaskClosed: (current) => current?.status === "Завершена"
   };
   vm.runInNewContext(source, context);

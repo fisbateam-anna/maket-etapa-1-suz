@@ -131,6 +131,7 @@ function loadGroups(schemas) {
 function loadCollateralMutation(draft, collaterals = [], modal = { context: "applicationCreate" }) {
   const schemas = readCollateralSchemas();
   const createSource = extractBetween("function createDraftCollateralFromForm()", "function normalizeProfileIdentifier(value =");
+  const pledgeEntriesSource = extractBetween("function getCollateralPledgeContractEntries(collateral)", "function getCollateralApplicationPledgeContractAssociations(collateral)");
   const objectIdentifier = extractBetween("function getCollateralObjectIdentifier(collateral)", "function formatProfileIdentifierDate(value)");
   const dateHelper = extractBetween("function formatProfileIdentifierDate(value)", "function getInspectionWorkabilityValue(collateral)");
   const data = { collaterals };
@@ -168,7 +169,7 @@ function loadCollateralMutation(draft, collaterals = [], modal = { context: "app
     formatTaskHistoryDate: () => "23.10.2026 12:00",
     addToast: (...args) => toasts.push(args)
   };
-  vm.runInNewContext(`${v6FieldApplicabilitySource}\n${dateHelper}\n${profileFieldValueSource}\n${objectIdentifier}\n${profileSource}\n${dateNormalizerSource}\n${createSource}\nglobalThis.create = createDraftCollateralFromForm;`, sandbox);
+  vm.runInNewContext(`${v6FieldApplicabilitySource}\n${dateHelper}\n${profileFieldValueSource}\n${objectIdentifier}\n${profileSource}\n${dateNormalizerSource}\n${pledgeEntriesSource}\n${createSource}\nglobalThis.create = createDraftCollateralFromForm;`, sandbox);
   return { sandbox, create: sandbox.create, toasts };
 }
 
@@ -275,8 +276,8 @@ test("edit dialog does not expose legacy group linkage as a form field", () => {
   assert.equal(Object.hasOwn(legacy.typeFields, "Идентификационный код группы"), false);
   assert.equal(legacy.sharedFields["Осмотр произведен"], "Да");
   assert.deepEqual(JSON.parse(JSON.stringify(legacy.pledgeContracts)), [
-    { number: "ZL-LEGACY-1", date: "2026-10-01", amount: 760000000, currency: "RUB", product: "Кредит", linkedContract: "CTR-26/01" },
-    { number: "ZL-LEGACY-1", date: "2026-11-01", amount: 250000, allocated: 250000, currency: "RUB", product: "Лизинг", linkedContract: "CTR-26/02" }
+    { number: "ZL-LEGACY-1", date: "2026-10-01", amount: 760000000, currency: "RUB", product: "Кредит", linkedContract: "CTR-26/01", status: "Активен", originalNumber: "ZL-LEGACY-1", originalDate: "2026-10-01" },
+    { number: "ZL-LEGACY-1", date: "2026-11-01", amount: 250000, allocated: 250000, currency: "RUB", product: "Лизинг", linkedContract: "CTR-26/02", status: "Активен", originalNumber: "ZL-LEGACY-1", originalDate: "2026-11-01" }
   ]);
   assert.equal(Object.hasOwn(legacy.sharedFields, "Идентификационный код группы"), false);
   assert.deepEqual(JSON.parse(JSON.stringify(legacy.basisDocument)), { type: "ПТС", date: "01.10.2026", series: "11АА", number: "123456", status: "" });
@@ -690,7 +691,9 @@ test("new collateral dialog follows numbered block order, collapses optional blo
   assert.match(contractSection, /data-action="add-new-collateral-pledge-contract"/);
   assert.match(contractSection, /data-new-collateral-pledge-contract-field="number"/);
   assert.match(contractSection, /data-new-collateral-pledge-contract-field="date"/);
-  assert.match(contractSection, /<td><input[^>]*data-new-collateral-pledge-contract-field="number"[^>]*><\/td>\s*<td><input type="date"[^>]*data-new-collateral-pledge-contract-field="date"[^>]*><\/td>\s*<td class="new-collateral-contract-actions"><button[^>]*data-action="remove-new-collateral-pledge-contract"/);
+  assert.match(contractSection, /<td><input value="\$\{escapeHtml\(contract\.number \|\| ""\)\}" data-new-collateral-pledge-contract-field="number"/);
+  assert.match(contractSection, /contract\.status === "Неактивен" \? "disabled"/);
+  assert.match(contractSection, /contract\.status === "Неактивен"[\s\S]*?data-action="remove-new-collateral-pledge-contract"/);
   assert.match(contractSection, /new-collateral-contracts-empty" colspan="3"/);
   assert.doesNotMatch(appSource, /data-new-collateral-main-details/);
   assert.doesNotMatch(modalSource, /1\. Идентификация и реквизиты договора|2\. Основная информация|4\. Поля по виду залога/);

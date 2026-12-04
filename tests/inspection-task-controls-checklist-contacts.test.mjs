@@ -73,26 +73,18 @@ test("active collateral is a searchable list containing only non-excluded object
   assert.doesNotMatch(html, /COL-X · Исключен/);
 });
 
-test("inspection executor is saved in the plan and becomes the returned visit executor", () => {
-  const task = {};
-  const context = run(extract("updateInspectionPlanField", "toggleInspectionPlanIndividual"), {
-    getTask: () => task,
-    INSPECTION_VISIT_METHOD_OPTIONS: ["Мобильный оценщик (МО)"],
-    persistTaskState: () => {}
-  }, ["updateInspectionPlanField"]);
-  context.updateInspectionPlanField({ dataset: { task: "tsk-1", inspectionPlanField: "executor", inspectionPlanScope: "task" }, value: "Елена Морозова" });
-  assert.equal(task.inspectionPlan.executor, "Елена Морозова");
-  assert.equal(task.inspectionVisitExecutor, "Елена Морозова");
-
+test("returned inspection executor is copied from the contact on the object", () => {
   const resultContext = run(extract("buildFieldInspectionResult", "getFieldInspectionRequestId"), {
     formatTaskHistoryDate: () => "2026-11-23 10:00:00",
     getCollateralPhotoAngles: () => [],
     getFieldInspectionRequestId: () => "VISIT-1",
-    getFieldInspectionExecutor: () => "Исполнитель интеграции",
+    getInspectionExecutorContact: () => ({ name: "Елена Морозова", phone: "+7 900 000-00-01" }),
     getFieldInspectionGeolocation: () => "55.0, 37.0",
     isRealEstateCollateralType: () => false
   }, ["buildFieldInspectionResult"]);
-  assert.equal(resultContext.buildFieldInspectionResult({}, { id: "COL-1" }, "Мобильный оценщик (МО)", { executor: "Елена Морозова" }).executor, "Елена Морозова");
+  const result = resultContext.buildFieldInspectionResult({}, { id: "COL-1" }, "Мобильный оценщик (МО)", { executor: "Устаревшее значение" });
+  assert.equal(result.executor, "Елена Морозова");
+  assert.equal(result.executorPhone, "+7 900 000-00-01");
 });
 
 test("individual inspection executor updates only the selected collateral plan", () => {
@@ -187,18 +179,18 @@ test("checklist renders every comment and marks negative answers required; empty
   assert.match(styles, /\.inspection-checklist-group\s*\{[^}]*border:\s*0;/s);
   assert.match(styles, /\.inspection-check-row\s*\{[^}]*border:\s*0;/s);
   assert.match(styles, /\.inspection-checklist-group \.inspection-factor-group-head h3\s*\{[^}]*font-weight:\s*700;[^}]*border-bottom:\s*1px solid/s);
-  assert.match(styles, /\.inspection-factor-option\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*16px minmax\(0, 1fr\);[^}]*align-items:\s*start;/s);
-  assert.match(styles, /\.inspection-factor-option input\[type="checkbox"\]\s*\{[^}]*min-height:\s*16px;[^}]*width:\s*16px;[^}]*height:\s*16px;[^}]*margin:\s*1px 0 0;[^}]*padding:\s*0;/s);
+  assert.match(styles, /\.inspection-factor-option\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*16px minmax\(0, 1fr\);[^}]*align-items:\s*center;/s);
+  assert.match(styles, /\.inspection-factor-option input\[type="checkbox"\]\s*\{[^}]*min-height:\s*16px;[^}]*width:\s*16px;[^}]*height:\s*16px;[^}]*margin:\s*0;[^}]*padding:\s*0;/s);
 });
 
-test("checklist checkbox stays aligned with the first line when an answer wraps", () => {
-  assert.match(styles, /\.inspection-factor-option\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*16px minmax\(0, 1fr\);[^}]*align-items:\s*start;/s);
-  assert.match(styles, /\.inspection-factor-option input\[type="checkbox"\]\s*\{[^}]*margin:\s*1px 0 0;/s);
+test("checklist checkbox and answer label stay vertically aligned", () => {
+  assert.match(styles, /\.inspection-factor-option\s*\{[^}]*display:\s*grid;[^}]*grid-template-columns:\s*16px minmax\(0, 1fr\);[^}]*align-items:\s*center;/s);
+  assert.match(styles, /\.inspection-factor-option input\[type="checkbox"\]\s*\{[^}]*margin:\s*0;/s);
   assert.match(styles, /\.inspection-factor-option span\s*\{[^}]*line-height:\s*inherit;/s);
 });
 
 test("negative checklist comments block completion until every required comment is filled", () => {
-  const source = [extract("completeTask", "getInspectionChecklistMissingComments"), extract("getInspectionChecklistMissingComments", "shouldSendTaskToApprover")].join("\n");
+  const source = [extract("completeTask", "getInspectionResultCompletionIssues"), extract("getInspectionChecklistMissingComments", "shouldSendTaskToApprover")].join("\n");
   const task = { id: "tsk-1", type: "Первичный осмотр", status: "В работе", inspectionAnswers: { "COL-1": { X: "bad" } } };
   const toasts = [];
   const context = run(source, {
@@ -206,8 +198,11 @@ test("negative checklist comments block completion until every required comment 
     isTaskClosed: () => false,
     canCompleteTask: () => true,
     isInspectionTaskType: () => false,
+    isInspectionWorkTaskType: () => true,
     isInspectionCardTaskType: () => true,
     isDocumentaryInspectionTask: () => false,
+    ensureInspectionObjectDataModel: () => {},
+    getInspectionResultCompletionIssues: () => ({ missingResults: [], missingExceptions: [] }),
     getTaskCollaterals: () => [{ id: "COL-1" }],
     isTaskCollateralExcluded: () => false,
     getInspectionFactorGroups: () => [{ items: [{ code: "X", name: "Сверка номера" }] }],
@@ -372,10 +367,13 @@ test("submitted application collateral table shows an immutable exclusion column
     escapeHtml,
     isDraftApplication: () => false,
     canMarkTaskCollateralExcluded: () => false,
+    canSetApplicationCollateralExclusion: () => false,
+    isTaskCollateralExcludedFromActiveWork: () => false,
     isTaskCollateralExcluded: () => false,
+    isApplicationCollateralExcluded: () => false,
     getTaskCollateralVisibleColumns: ({ showExclusionColumn } = {}) => [
       ...Array.from({ length: 12 }, (_, index) => ({ key: `column-${index}`, width: 100, label: `Column ${index}` })),
-      ...(showExclusionColumn ? [{ key: "excluded", width: 68, label: "Исключен" }] : [])
+      ...(showExclusionColumn ? [{ key: "excluded", width: 136, label: "Исключить из дальнейшей обработки" }] : [])
     ],
     renderTaskCollateralColumnSettings: () => "",
     buildTaskCollateralGroups: () => [{ key: "pledgor", types: [{ key: "type" }] }],
@@ -391,7 +389,7 @@ test("submitted application collateral table shows an immutable exclusion column
     selectable: false,
     sourceApplication: { id: "app-23112026-001", status: "Новая" }
   });
-  assert.match(html, /<th data-task-collateral-column="excluded"[^>]*>Исключен<\/th>/);
+  assert.match(html, /<th data-task-collateral-column="excluded"[^>]*>Исключить из дальнейшей обработки<\/th>/);
   assert.match(html, /has-exclusion-column/);
   assert.equal(rowOptions.showExclusionColumn, true);
   assert.equal(rowOptions.canMarkExcluded, false);
@@ -400,6 +398,9 @@ test("submitted application collateral table shows an immutable exclusion column
     escapeHtml,
     isDraftApplication: () => false,
     isTaskCollateralExcluded: () => false,
+    getTaskApplication: () => null,
+    isTaskClosed: () => false,
+    isApplicationCollateralExcluded: () => false,
     isCollateralExcludedInApplicationTasks: () => true,
     getLatestCollateralEvaluation: () => ({}),
     getCollateralSuzNumber: () => "COL-1",
@@ -418,11 +419,11 @@ test("submitted application collateral table shows an immutable exclusion column
     formatFullMoney: () => "1 000,00",
     getTaskCollateralColumns: ({ showExclusionColumn } = {}) => [
       ...Array.from({ length: 12 }, (_, index) => ({ key: `column-${index}`, width: 100 })),
-      ...(showExclusionColumn ? [{ key: "excluded", width: 68 }] : [])
+      ...(showExclusionColumn ? [{ key: "excluded", width: 136 }] : [])
     ],
     getTaskCollateralVisibleColumns: (options) => [
       ...Array.from({ length: 12 }, (_, index) => ({ key: `column-${index}`, width: 100 })),
-      ...(options.showExclusionColumn ? [{ key: "excluded", width: 68 }] : [])
+      ...(options.showExclusionColumn ? [{ key: "excluded", width: 136 }] : [])
     ],
     renderTaskCollateralVisibleCells: (columns, cells) => columns.map(({ key }) => cells[key]).join("")
   }, ["renderTaskCollateralRow"]);

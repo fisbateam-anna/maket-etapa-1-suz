@@ -66,7 +66,7 @@ test("application create and card render four visual groups without page subtitl
   const creditRow = renderer.slice(creditRowStart, creditRowEnd);
   assertInOrder(clientRow, ["Клиент<input", "ИНН клиента<input"]);
   assertInOrder(applicationRow, ["Тип заявки<select", "Подтип заявки<select", "Цель заявки<select", "${totalDebtField}", "${statusField}"]);
-  assertInOrder(initiatorRow, ["Инициатор<input", "Сегмент инициатора<select", "Банк<select", "Участник финансовой группы<select", "Верификатор<select"]);
+  assertInOrder(initiatorRow, ["Инициатор<input", "Сегмент инициатора<select", "Банк<select", "Участник финансовой группы<select", "Верификатор<input"]);
   assertInOrder(creditRow, ["Новый кредит", "${newCreditFields}"]);
   assert.ok(commentRow.includes("Суть обращения / комментарий<textarea"));
   assert.doesNotMatch(clientRow, /Тип заявки|Подтип заявки/);
@@ -85,7 +85,9 @@ test("application create and card render four visual groups without page subtitl
   assert.match(renderer, /renderApplicationReferenceOptions\(APPLICATION_FINANCIAL_GROUP_OPTIONS, state\.newTask\.financialGroupParticipant \|\| ""\)/);
   assert.match(stylesSource, /\.application-form-group-parameters label\s*\{\s*color:\s*#334155;/);
   assert.match(stylesSource, /\.application-parameter-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0, 1fr\)/s);
-  assert.match(stylesSource, /\.application-parameter-row-client\s*\{\s*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);/);
+  assert.match(stylesSource, /\.application-parameter-row-client\s*\{\s*grid-template-columns:\s*repeat\(5, minmax\(0, 1fr\)\);/);
+  assert.match(stylesSource, /\.application-client-name-field\s*\{[^}]*grid-column:\s*span 2/s);
+  assert.match(stylesSource, /\.application-client-inn-field\s*\{[^}]*grid-column:\s*span 1/s);
   assert.match(stylesSource, /\.application-parameter-row-application,\s*\.application-parameter-row-initiator,\s*\.application-parameter-row-credit\s*\{\s*grid-template-columns:\s*repeat\(5, minmax\(0, 1fr\)\);/);
   assert.match(stylesSource, /@media \(max-width: 760px\)\s*\{[\s\S]*?\.application-parameter-grid\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);/);
   assert.match(stylesSource, /\.app-shell\.application-page-shell\s*\{\s*display:\s*flex;\s*flex-direction:\s*column;/);
@@ -158,7 +160,7 @@ test("related tasks have a separate framed panel above collateral and one linked
     { id: "tsk-18112026-005", type: "Оценка", status: "Назначена", assignee: "Иван Иванов", number: "TASK-REF-005", allowed: false }
   ];
   const context = {
-    state: { applicationTaskExclusionSelection: {}, applicationTaskConclusionsExpanded: {} },
+    state: { applicationTaskConclusionsExpanded: {} },
     getApplicationTasks: () => tasks,
     canVerifierWorkOnApplication: () => false,
     getTaskApplicationGroupingValues: (task) => ({ pledgors: task.id === "tsk-18112026-004" ? "ООО Альфа, ООО Бета" : "ООО Гамма", collateralTypes: "Объекты недвижимости", cities: "Новосибирск" }),
@@ -348,7 +350,7 @@ test("explicitly blank deal currency stays blank through save normalization", ()
 
   const builder = sourceBlock("function buildApplicationFromForm(status, existingApplication = null)", "\nfunction saveApplicationCard(applicationId)");
   assert.match(builder, /deals\.map\(\(row\) => row\.currency\)\.filter\(Boolean\)/);
-  assert.match(builder, /currency: currencies\[0\] \|\| state\.newTask\.dealCurrency \|\| ""/);
+  assert.match(builder, /currency: currencies\[0\] \|\| \(hasKnownCreditContract \? "" : state\.newTask\.dealCurrency \|\| \(status === "Черновик" \? "" : "RUB"\)\)/);
 });
 
 test("blank deal currency is passed to the auto-created task without a fallback", () => {
@@ -356,7 +358,9 @@ test("blank deal currency is passed to the auto-created task without a fallback"
   const context = {
     uniqueItems: (values) => [...new Set(values)],
     clone: (value) => value,
+    isApplicationCollateralExcluded: () => false,
     getCollateral: (id) => id === "COL-1" ? { id, contractIds: [] } : null,
+    hasExplicitApplicationDealRows: (application) => Array.isArray(application?.deals) && (application.deals.length > 0 || application.dealScopeExplicit === true),
     getApplicationInitialTaskType: () => "Первичный осмотр",
     getContract: () => null,
     getContractByNumber: () => null,
@@ -377,7 +381,7 @@ test("blank deal currency is passed to the auto-created task without a fallback"
   );
   assert.equal(task.dealCurrency, "");
   const taskFactory = sourceBlock("function createTask(payload)", "\ndocument.addEventListener(\"click\", (event) => {");
-  assert.match(taskFactory, /const dealCurrency = payload\.dealCurrency \?\? application\?\.currency \?\? contract\?\.currency \?\? "RUB"/);
+  assert.match(taskFactory, /const dealCurrency = hasExplicitDealScope \? \(scopedCurrency\.length === 1 \? scopedCurrency\[0\] : scopedCurrency\.join\(", "\)\) : payload\.dealCurrency \?\? application\?\.currency \?\? contract\?\.currency \?\? "RUB"/);
 });
 
 test("first task from a saved draft uses its submission month, not the draft creation month", () => {
@@ -386,7 +390,9 @@ test("first task from a saved draft uses its submission month, not the draft cre
   const context = {
     uniqueItems: (values) => [...new Set(values)],
     clone: (value) => JSON.parse(JSON.stringify(value)),
+    isApplicationCollateralExcluded: () => false,
     getCollateral: (id) => id === "COL-1" ? { id, contractIds: [] } : null,
+    hasExplicitApplicationDealRows: (application) => Array.isArray(application?.deals) && (application.deals.length > 0 || application.dealScopeExplicit === true),
     getApplicationInitialTaskType: () => "Первичный осмотр",
     getContract: () => null,
     getContractByNumber: () => null,
@@ -543,6 +549,7 @@ test("empty application draft can be saved; submission still validates and creat
     getApplicationCollaterals: () => [],
     getApplicationContracts: () => [],
     getApplicationDealRows: (application) => application.deals || [],
+    hasExplicitApplicationDealRows: (application) => Array.isArray(application?.deals) && (application.deals.length > 0 || application.dealScopeExplicit === true),
     getApplicationClientName: () => "",
     getApplicationInn: () => "",
     getApplicationProducts: () => [],

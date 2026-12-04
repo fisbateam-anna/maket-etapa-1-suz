@@ -724,6 +724,333 @@ function ensureNewCreditValuationDemoData(data, { suppressFixtureTask = false } 
   else tasks.push(task);
 }
 
+function ensureValuationWorkflowDemoData(data, savedState) {
+  const applicationId = "app-1226-002";
+  const taskSpecs = [
+    {
+      id: "s-1226-0003",
+      type: "Первичный осмотр",
+      collateralIds: ["COL-DEMO-VALFLOW-RE-001", "COL-DEMO-VALFLOW-RE-002"],
+      title: "Осмотреть складские объекты ООО СибТрансСервис",
+      createdAt: "2026-12-01 10:10",
+      startedAt: "2026-12-01 10:25",
+      expertAt: "2026-12-02 15:10",
+      completedAt: "2026-12-02 15:25",
+      dueDate: "2026-12-03",
+      assignee: "Павел Смирнов",
+      expertOutcome: "Положительное",
+      expertComment: "Оба объекта осмотрены. Кадастровые номера, площадь и адреса соответствуют документам; видимых повреждений не выявлено.",
+      expertConclusion: "Складские объекты идентифицированы и пригодны для оценки. Замечаний по результатам осмотра нет.",
+      attachmentName: "Акт осмотра недвижимости s-1226-0003.pdf",
+      inspectionVisitMethod: "Мобильный оценщик (МО)",
+      inspectionAddress: "Новосибирск, ул. Станционная, 60"
+    },
+    {
+      id: "s-1226-0004",
+      type: "Первичный осмотр",
+      collateralIds: ["COL-DEMO-VALFLOW-EQ-001", "COL-DEMO-VALFLOW-EQ-002"],
+      title: "Осмотреть оборудование ООО СибТрансСервис",
+      createdAt: "2026-12-01 10:20",
+      startedAt: "2026-12-01 10:40",
+      expertAt: "2026-12-02 16:00",
+      completedAt: "2026-12-02 16:15",
+      dueDate: "2026-12-03",
+      assignee: "Дмитрий Орлов",
+      expertOutcome: "Положительное с замечаниями",
+      expertComment: "Оборудование идентифицировано по инвентарным и заводским номерам. На компрессоре выявлен обычный эксплуатационный износ, работоспособность сохранена.",
+      expertConclusion: "Оба объекта доступны для оценки. Эксплуатационный износ компрессора учесть при определении стоимости.",
+      attachmentName: "Акт осмотра оборудования s-1226-0004.pdf",
+      inspectionVisitMethod: "Выездной сотрудник",
+      inspectionAddress: "Новосибирск, ул. Станционная, 60"
+    },
+    {
+      id: "c-1226-0001",
+      type: "Списочная переоценка",
+      collateralIds: ["COL-DEMO-VALFLOW-RE-001", "COL-DEMO-VALFLOW-RE-002"],
+      title: "Оценить складские объекты ООО СибТрансСервис",
+      createdAt: "2026-12-02 16:30",
+      startedAt: "2026-12-02 16:50",
+      expertAt: "2026-12-02 18:15",
+      completedAt: "2026-12-02 18:30",
+      dueDate: "2026-12-04",
+      assignee: "Елена Морозова",
+      expertOutcome: "Положительное",
+      expertComment: "Подобраны рыночные аналоги с учетом местоположения, площади и назначения объектов. Стоимость подтверждена.",
+      expertConclusion: "Рыночная стоимость складских объектов составляет 392 000 000 руб.; залоговая стоимость — 294 000 000 руб.",
+      attachmentName: "Заключение об оценке недвижимости c-1226-0001.pdf"
+    },
+    {
+      id: "c-1226-0002",
+      type: "Списочная переоценка",
+      collateralIds: ["COL-DEMO-VALFLOW-EQ-001", "COL-DEMO-VALFLOW-EQ-002"],
+      title: "Оценить оборудование ООО СибТрансСервис",
+      createdAt: "2026-12-02 16:40",
+      startedAt: "2026-12-02 17:00",
+      expertAt: "2026-12-02 19:00",
+      completedAt: "2026-12-02 19:15",
+      dueDate: "2026-12-04",
+      assignee: "Павел Смирнов",
+      expertOutcome: "Положительное с замечаниями",
+      expertComment: "Стоимость рассчитана с учетом состояния оборудования и зафиксированного эксплуатационного износа компрессора.",
+      expertConclusion: "Рыночная стоимость оборудования составляет 47 000 000 руб.; залоговая стоимость — 35 250 000 руб.",
+      attachmentName: "Заключение об оценке оборудования c-1226-0002.pdf"
+    }
+  ];
+  const deletedIds = new Set((Array.isArray(savedState?.deletedApplicationIds) ? savedState.deletedApplicationIds : [])
+    .map((value) => String(value || "").trim()));
+  if (deletedIds.has(applicationId)) return;
+
+  const applications = Array.isArray(data.applications) ? data.applications : (data.applications = []);
+  const tasks = Array.isArray(data.tasks) ? data.tasks : (data.tasks = []);
+  const collaterals = Array.isArray(data.collaterals) ? data.collaterals : (data.collaterals = []);
+  if (applications.some((item) => item.id === applicationId || item.number === applicationId)) return;
+  if (taskSpecs.some((spec) => tasks.some((task) => task.id === spec.id))) return;
+
+  const clientName = "ООО СибТрансСервис";
+  const clientInn = "540 812 3456";
+  const pledgor = { name: clientName, idn: clientInn, role: "Залогодатель", share: "100%", subjectType: "ЮЛ" };
+  const createdAt = "2026-12-01";
+  const pledgeContracts = {
+    realEstate: { number: "ZL-26/912-RE", date: "2026-11-20" },
+    equipment: { number: "ZL-26/912-EQ", date: "2026-11-21" }
+  };
+  const collateralSpecs = [
+    { id: "COL-DEMO-VALFLOW-RE-001", type: "Объекты недвижимости", name: "Складской корпус № 3", profileIdentifier: "54:35:061500:7840", subType: "Здания", area: "1 820", year: "2018", market: 218000000, pledge: 163500000, fair: 196000000, contract: pledgeContracts.realEstate },
+    { id: "COL-DEMO-VALFLOW-RE-002", type: "Объекты недвижимости", name: "Административно-складской корпус", profileIdentifier: "54:35:061500:7841", subType: "Здания", area: "1 460", year: "2020", market: 174000000, pledge: 130500000, fair: 156000000, contract: pledgeContracts.realEstate },
+    { id: "COL-DEMO-VALFLOW-EQ-001", type: "Оборудование", name: "Обрабатывающий центр DMG MORI CMX 600 V", profileIdentifier: "ST-NSK-2020-114", serial: "CMX600-20-18114", maker: "DMG MORI", year: "2020", market: 38200000, pledge: 28650000, fair: 34380000, contract: pledgeContracts.equipment },
+    { id: "COL-DEMO-VALFLOW-EQ-002", type: "Оборудование", name: "Винтовой компрессор Atlas Copco GA75", profileIdentifier: "ST-NSK-2022-071", serial: "GA75-22-71083", maker: "Atlas Copco", year: "2022", market: 8800000, pledge: 6600000, fair: 7920000, contract: pledgeContracts.equipment }
+  ];
+
+  collateralSpecs.forEach((spec) => {
+    if (collaterals.some((item) => item.id === spec.id)) return;
+    const isRealEstate = spec.type === "Объекты недвижимости";
+    const address = isRealEstate
+      ? `Новосибирская область, г. Новосибирск, ул. Станционная, 60, ${spec.name.toLocaleLowerCase("ru-RU")}`
+      : "Новосибирская область, г. Новосибирск, ул. Станционная, 60, производственный корпус";
+    const suzNumber = getNextMonthlyCollateralNumber(collaterals, createdAt);
+    collaterals.push({
+      id: spec.id,
+      suzNumber,
+      createdAt,
+      updatedAt: `${createdAt} 09:00`,
+      type: spec.type,
+      name: spec.name,
+      description: isRealEstate ? `${spec.name}, площадь ${spec.area} кв. м` : `${spec.name}, заводской № ${spec.serial}`,
+      profileIdentifierType: isRealEstate ? "Кадастровый номер" : "Инвентарный номер",
+      profileIdentifier: spec.profileIdentifier,
+      clientName,
+      clientId: clientInn,
+      clientType: "ЮЛ",
+      gsz: clientName,
+      pledgors: [pledgor],
+      region: "Новосибирская область",
+      city: "Новосибирск",
+      address,
+      addressFields: {
+        "Субъект РФ": "Новосибирская область",
+        "Город": "Новосибирск",
+        "Улица": "ул. Станционная",
+        "Дом": "60",
+        "Адрес в неструктурированном виде": address
+      },
+      fields: isRealEstate ? {
+        "Подвид залога": spec.subType,
+        "Кадастровый номер": spec.profileIdentifier,
+        "Площадь, кв. м": spec.area,
+        "Год постройки": spec.year,
+        "Назначение": "Производственно-складское"
+      } : {
+        "Подвид залога": "Машины и оборудование",
+        "Инвентарный номер": spec.profileIdentifier,
+        "Заводской номер": spec.serial,
+        "Серийный номер": spec.serial,
+        "Производитель": spec.maker,
+        "Год выпуска": spec.year,
+        "Техническое состояние": "Исправен"
+      },
+      marketValue: spec.market,
+      pledgeValue: spec.pledge,
+      allocatedValue: spec.pledge,
+      fairValue: spec.fair,
+      status: "В залоге",
+      appraisalStatus: "Действует",
+      appraisalDue: "2027-12-02",
+      evaluations: [{ date: "2026-12-02", appraiser: "ООО Сибирская оценочная компания", market: spec.market, pledge: spec.pledge, fair: spec.fair, method: "Сравнительный и затратный подходы", status: "Действует" }],
+      pledgeContracts: [{ ...spec.contract }],
+      encumbrances: [{ ...spec.contract, type: isRealEstate ? "Ипотека" : "Залог движимого имущества", amount: spec.pledge, status: "Зарегистрировано" }],
+      documents: [{ name: isRealEstate ? `Выписка ЕГРН ${spec.profileIdentifier}.pdf` : `Паспорт оборудования ${spec.profileIdentifier}.pdf`, type: "Правоустанавливающий документ", required: true, status: "Получен", date: "2026-11-28" }]
+    });
+  });
+
+  const collateralIds = collateralSpecs.map((item) => item.id);
+  const collateralById = new Map(collaterals.map((item) => [item.id, item]));
+  const inspectionTemplate = tasks.find((task) => task.type === "Первичный осмотр");
+  const valuationTemplate = tasks.find((task) => task.type === "Списочная переоценка");
+  if (!inspectionTemplate || !valuationTemplate || collateralIds.some((id) => !collateralById.has(id))) return;
+
+  const taskGroups = taskSpecs.map((spec) => {
+    const template = spec.type === "Первичный осмотр" ? inspectionTemplate : valuationTemplate;
+    const task = JSON.parse(JSON.stringify(template));
+    const isInspection = spec.type === "Первичный осмотр";
+    const groupCollateralIds = [...spec.collateralIds];
+    const taskDocument = {
+      title: "Экспертное заключение по задаче",
+      name: spec.attachmentName,
+      category: "expertConclusion",
+      target: "task",
+      status: "Сформирован",
+      documentDate: spec.expertAt.slice(0, 10),
+      date: spec.expertAt.slice(0, 10),
+      author: spec.assignee,
+      content: [spec.expertComment, spec.expertConclusion]
+    };
+    Object.assign(task, {
+      id: spec.id,
+      type: spec.type,
+      title: spec.title,
+      collateralId: groupCollateralIds[0],
+      collateralIds: groupCollateralIds,
+      applicationId,
+      applicationNumber: applicationId,
+      parentTaskId: "",
+      contractId: "",
+      contractNumber: "",
+      client: clientName,
+      clientInn,
+      initiatorSegment: "Корпоративный бизнес",
+      bank: "Банк 1",
+      author: "Мария Петрова",
+      assignee: spec.assignee,
+      status: "Завершена",
+      createdAt: spec.createdAt,
+      dueDate: spec.dueDate,
+      completedAt: spec.completedAt,
+      sla: "В срок",
+      priority: "Средний",
+      source: "Заявка",
+      applicationSource: "Ручное создание",
+      createdFromApplicationAutomatically: true,
+      assignmentComment: isInspection
+        ? `Осмотреть объекты группы и зафиксировать состояние: ${spec.title}.`
+        : `Определить рыночную и залоговую стоимость объектов группы после завершения осмотров: ${spec.title}.`,
+      result: spec.expertComment,
+      expertDocumentDate: spec.expertAt.slice(0, 10),
+      expertOutcome: spec.expertOutcome,
+      expertComment: spec.expertComment,
+      expertConclusion: spec.expertConclusion,
+      documents: [taskDocument],
+      history: [
+        { date: spec.completedAt, user: spec.assignee, action: "Завершение задачи", status: "Завершена", oldValue: "В работе", newValue: "Завершена", comment: spec.expertConclusion },
+        { date: spec.expertAt, user: spec.assignee, action: "Формирование экспертного заключения", status: "В работе", oldValue: "-", newValue: spec.attachmentName, comment: "Заключение сформировано и приложено к задаче." },
+        { date: spec.startedAt, user: spec.assignee, action: "Взятие задачи в работу", status: "В работе", oldValue: "Назначена", newValue: "В работе", comment: "Исполнитель приступил к выполнению задачи." },
+        { date: spec.createdAt, user: "Мария Петрова", action: "Создание задачи", status: "Назначена", oldValue: "-", newValue: "Назначена", comment: `Задача создана верификатором из заявки ${applicationId}.` }
+      ]
+    });
+    if (isInspection) {
+      const visitDate = spec.completedAt.slice(0, 10);
+      Object.assign(task, {
+        inspectionFormat: "Физический осмотр",
+        inspectionVisitMethod: spec.inspectionVisitMethod,
+        inspectionVisitDate: visitDate,
+        inspectionVisitTime: "11:00",
+        inspectionVisitAddress: spec.inspectionAddress,
+        inspectionGeneralResult: { result: "Положительный", comment: spec.expertComment },
+        inspectionResolutions: {},
+        inspectionActual: { dateTime: `${visitDate}T11:00`, address: spec.inspectionAddress, executor: spec.assignee },
+        inspectionActualSource: "manual",
+        inspectionAnswers: {},
+        inspectionChecklistComments: {},
+        inspectionChecklistDefaultsSuppressed: true,
+        inspectionExceptions: [],
+        fieldInspectionResults: {},
+        photoShots: {}
+      });
+    } else {
+      task.marketAnalogManualValues = {};
+      task.appraisalResults = Object.fromEntries(groupCollateralIds.map((id) => {
+        const collateral = collateralById.get(id);
+        return [id, {
+          marketValue: collateral.marketValue,
+          pledgeValue: collateral.pledgeValue,
+          fairValue: collateral.fairValue,
+          appraisalDate: spec.expertAt.slice(0, 10),
+          appraiser: "ООО Сибирская оценочная компания"
+        }];
+      }));
+    }
+    delete task.screenshotFixtureKey;
+    return task;
+  });
+
+  const applicationHistory = [
+    { date: "2026-12-01 09:00", user: "Анна Кузнецова", action: "Создание заявки", status: "Черновик", oldValue: "-", newValue: "Черновик", comment: "Инициатор создал заявку на первоначальную оценку залоговых объектов для нового кредита." },
+    { date: "2026-12-01 09:15", user: "Анна Кузнецова", action: "Отправка заявки", status: "Новая", oldValue: "Черновик", newValue: "Новая", comment: "Заявка направлена на проверку верификатору управления оценки." },
+    { date: "2026-12-01 09:35", user: "Мария Петрова", action: "Принятие заявки в работу", status: "В работе", oldValue: "Новая", newValue: "В работе", comment: "Верификатор проверил заявку и принял ее в работу." },
+    { date: "2026-12-01 10:10", user: "Мария Петрова", action: "Создание задачи на осмотр", status: "В работе", oldValue: "-", newValue: "s-1226-0003", comment: "Создана задача на осмотр двух объектов недвижимости." },
+    { date: "2026-12-01 10:20", user: "Мария Петрова", action: "Создание задачи на осмотр", status: "В работе", oldValue: "-", newValue: "s-1226-0004", comment: "Создана задача на осмотр двух объектов оборудования." },
+    { date: "2026-12-02 15:25", user: "Павел Смирнов", action: "Завершение задачи осмотра", status: "В работе", oldValue: "s-1226-0003 · В работе", newValue: "s-1226-0003 · Завершена", comment: "Заключение по объектам недвижимости сформировано." },
+    { date: "2026-12-02 16:15", user: "Дмитрий Орлов", action: "Завершение задачи осмотра", status: "В работе", oldValue: "s-1226-0004 · В работе", newValue: "s-1226-0004 · Завершена", comment: "Заключение по оборудованию сформировано; замечание об износе учтено." },
+    { date: "2026-12-02 16:30", user: "Мария Петрова", action: "Создание задачи на оценку", status: "В работе", oldValue: "-", newValue: "c-1226-0001", comment: "После завершения осмотров создана задача на оценку недвижимости." },
+    { date: "2026-12-02 16:40", user: "Мария Петрова", action: "Создание задачи на оценку", status: "В работе", oldValue: "-", newValue: "c-1226-0002", comment: "После завершения осмотров создана задача на оценку оборудования." },
+    { date: "2026-12-02 18:30", user: "Елена Морозова", action: "Завершение задачи оценки", status: "В работе", oldValue: "c-1226-0001 · В работе", newValue: "c-1226-0001 · Завершена", comment: "Заключение по стоимости недвижимости сформировано." },
+    { date: "2026-12-02 19:15", user: "Павел Смирнов", action: "Завершение задачи оценки", status: "В работе", oldValue: "c-1226-0002 · В работе", newValue: "c-1226-0002 · Завершена", comment: "Заключение по стоимости оборудования сформировано." },
+    { date: "2026-12-02 19:20", user: "Система", action: "Задачи завершены", status: "Задачи завершены", oldValue: "В работе", newValue: "Задачи завершены", comment: "Все связанные задачи осмотра и оценки завершены; заявка передана верификатору для итоговой проверки." },
+    { date: "2026-12-02 19:35", user: "Мария Петрова", action: "Повторное принятие заявки в работу", status: "В работе", oldValue: "Задачи завершены", newValue: "В работе", comment: "Верификатор повторно принял заявку для формирования итогового заключения." }
+  ];
+
+  const application = {
+    id: applicationId,
+    number: applicationId,
+    createdAt: "2026-12-01 09:00",
+    source: "Ручное создание",
+    applicationType: "Оценка залога",
+    applicationSubtype: "Первоначальная оценка",
+    applicationPurpose: "Новый кредит / новая сделка",
+    initiator: "Анна Кузнецова",
+    verifier: "Мария Петрова",
+    initiatorSegment: "Корпоративный бизнес",
+    bank: "Банк 1",
+    financialGroupParticipant: "Лизинг",
+    clientName,
+    participantName: clientName,
+    participantInn: clientInn,
+    newCredit: true,
+    creditProgram: "Корпоративный оборотный кредит",
+    creditAmount: 450000000,
+    creditCurrency: "RUB",
+    creditTermMonths: 36,
+    status: "В работе",
+    decisionStatus: "Верификатор готовит итоговое заключение",
+    comment: "Провести осмотр и первоначальную оценку складских объектов и оборудования для нового корпоративного кредита.",
+    contractId: "",
+    contractIds: [],
+    dealScopeExplicit: true,
+    deals: [{
+      clientName,
+      inn: clientInn,
+      contractId: "",
+      contractNumber: "",
+      contractDate: "",
+      product: "Кредит",
+      limit: 450000000,
+      currency: "RUB",
+      includedInApplication: true,
+      collateralIds,
+      pledgeContractLinks: [
+        { ...pledgeContracts.realEstate, collateralIds: collateralIds.slice(0, 2) },
+        { ...pledgeContracts.equipment, collateralIds: collateralIds.slice(2) }
+      ]
+    }],
+    collateralIds,
+    taskIds: taskGroups.map((task) => task.id),
+    history: applicationHistory.reverse(),
+    documents: []
+  };
+
+  tasks.push(...taskGroups);
+  applications.push(application);
+}
+
 function shouldSuppressPersistedValuationFixtureTask(savedState) {
   const applicationId = "app-1126-016";
   const taskId = "c-1126-0007";
@@ -812,6 +1139,7 @@ export function hydrateApplicationDemoData(data, { savedState } = {}) {
   ensureNewCreditValuationDemoData(data, {
     suppressFixtureTask: shouldSuppressPersistedValuationFixtureTask(savedState)
   });
+  ensureValuationWorkflowDemoData(data, savedState);
   const collaterals = Array.isArray(data?.collaterals) ? data.collaterals : [];
   const applications = Array.isArray(data?.applications) ? data.applications : [];
   const largeInspection = (Array.isArray(data?.tasks) ? data.tasks : []).find((task) => task.id === "s-1126-0007");

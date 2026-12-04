@@ -88,7 +88,7 @@ test("task header uses four fixed field rows and contracts follow main informati
   assert.doesNotMatch(renderer, /(?:Размер общей задолженности|Новый кредит|Программа кредитования|Сумма кредита|Валюта кредита|Срок кредита)[^"\n]* заявки/);
   assert.match(renderer, /Размер общей задолженности/);
   assert.match(app, /\{ id: "main", label: "Основная информация" \},\s*\{ id: "contracts", label: "Договоры и обеспечения" \}/);
-  assert.match(app, /renderTaskCollateralContractsTab\(collaterals\)/);
+  assert.match(app, /renderTaskCollateralContractsTab\(collaterals, task\)/);
 
   const rows = [...renderer.matchAll(/<div class="task-parameters-tiles task-parameters-line task-parameters-line-(\d)">([\s\S]*?)<\/div>/g)];
   assert.deepEqual(rows.map((match) => match[1]), ["1", "2", "3"]);

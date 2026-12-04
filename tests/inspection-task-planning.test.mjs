@@ -97,7 +97,7 @@ test("inspection plan reads individual date/address only when enabled and keeps 
 });
 
 test("one factual-parameters renderer is shared by task and object scopes", () => {
-  const source = extract("renderInspectionActualParametersPanel", "ensureInspectionActualIndividualModel");
+  const source = `const INSPECTION_EXECUTOR_MANUAL_VALUE = "__manual__";\n${extract("renderInspectionActualParametersPanel", "renderInspectionExecutorAssignmentFields")}\n${extract("renderInspectionExecutorAssignmentFields", "ensureInspectionActualIndividualModel")}`;
   const captured = {};
   const context = run(source, {
     escapeHtml: (value) => String(value ?? ""),
@@ -106,6 +106,11 @@ test("one factual-parameters renderer is shared by task and object scopes", () =
     ensureInspectionActualIndividualModel: () => {},
     getInspectionActualParameters: () => ({ dateTime: "2026-11-24T10:00", address: "Общий адрес", executor: "Мария Петрова" }),
     isRealEstateCollateralType: () => false,
+    getInspectionExecutorContactOptions: () => [{ selectionKey: "contact:c1", name: "Мария Петрова", role: "Залогодатель", phone: "+7 900 000-00-01" }],
+    getInspectionExecutorOptions: () => [{ selectionKey: "contact:c1", name: "Мария Петрова", role: "Залогодатель", phone: "+7 900 000-00-01", assignmentMode: "contact" }],
+    isMobileAssessorInspectionTask: () => true,
+    getInspectionExecutorContact: () => ({ selectionKey: "contact:c1", name: "Мария Петрова", role: "Залогодатель", phone: "+7 900 000-00-01" }),
+    getInspectionExecutorSelectionValue: () => "contact:c1",
     hasIndividualInspectionParameters: (task, collateral) => Boolean(task.inspectionActualByCollateral?.[collateral.id]?.enabled),
     getInspectionActualParametersForCollateral: (task, collateral, common) => task.inspectionActualByCollateral?.[collateral.id] || common,
     renderTaskFormGrid: (fields, className) => { captured[className] = fields; return "<" + className + "></" + className + ">"; }
@@ -118,28 +123,32 @@ test("one factual-parameters renderer is shared by task and object scopes", () =
   assert.match(taskHtml, /Фактические параметры осмотра/);
   assert.doesNotMatch(taskHtml, /data-inspection-actual-individual-toggle/);
   assert.deepEqual(JSON.parse(JSON.stringify(captured[grid].map(({ label, readonly }) => [label, Boolean(readonly)]))), [
-    ["Дата и время посещения", false],
-    ["Адрес проведения осмотра", false],
-    ["Исполнитель выезда", false]
+    ["Дата и время посещения", true],
+    ["Адрес проведения осмотра", true],
+    ["Исполнитель выезда", true],
+    ["Телефон исполнителя", true]
   ]);
 
   const inheritedHtml = context.renderInspectionActualParametersPanel(task, [{ id: "COL-1" }], { scope: "collateral", collateral });
   assert.match(inheritedHtml, /data-inspection-actual-individual-toggle/);
   assert.match(inheritedHtml, /Задать индивидуальные параметры/);
   assert.doesNotMatch(inheritedHtml, /Способ проведения осмотра|Запустить выездной осмотр/);
-  assert.deepEqual(JSON.parse(JSON.stringify(captured[grid].map(({ label, readonly }) => [label, Boolean(readonly)]))), [
-    ["Дата и время посещения", true],
-    ["Адрес проведения осмотра", true],
-    ["Исполнитель выезда", true]
+  assert.deepEqual(JSON.parse(JSON.stringify(captured[grid].map(({ label, type, readonly }) => [label, type || "input", Boolean(readonly)]))), [
+    ["Дата и время посещения", "datetime-local", true],
+    ["Адрес проведения осмотра", "input", true],
+    ["Исполнитель выезда", "custom", false]
   ]);
+  assert.match(captured[grid][2].html, /Телефон исполнителя/);
+  assert.match(captured[grid][2].html, /data-inspection-executor-assignment-field="source"/);
 
   task.inspectionActualByCollateral["COL-1"] = { enabled: true, address: "Индивидуальный адрес" };
   context.renderInspectionActualParametersPanel(task, [{ id: "COL-1" }], { scope: "collateral", collateral });
-  assert.deepEqual(JSON.parse(JSON.stringify(captured[grid].map(({ label, readonly }) => [label, Boolean(readonly)]))), [
-    ["Дата и время посещения", false],
-    ["Адрес проведения осмотра", false],
-    ["Исполнитель выезда", false]
+  assert.deepEqual(JSON.parse(JSON.stringify(captured[grid].map(({ label, type, readonly }) => [label, type || "input", Boolean(readonly)]))), [
+    ["Дата и время посещения", "datetime-local", true],
+    ["Адрес проведения осмотра", "input", true],
+    ["Исполнитель выезда", "custom", false]
   ]);
+  assert.match(captured[grid][2].html, /Телефон исполнителя/);
   assert.doesNotMatch(app, /Информационный блок осмотра/);
 });
 
@@ -263,27 +272,19 @@ test("common and individual factual edits update only their matching scope", () 
   assert.equal(task.inspectionActualByCollateral["COL-1"].executor, "Общий исполнитель");
 });
 
-test("common launch creates object results for non-excluded objects with task-level history", () => {
+test("common mobile launch delegates the active object set to per-object request sending", () => {
   const start = app.indexOf("function launchTaskFieldInspection(");
   const end = app.indexOf("\nfunction launchFieldInspection", start);
   const task = { id: "tsk-1", inspectionVisitMethod: "Мобильный оценщик (МО)", status: "В работе" };
   const calls = [];
-  const history = [];
   const context = run(app.slice(start, end), {
     getTask: () => task,
     getInspectionVisitMethod: () => "Мобильный оценщик (МО)",
     getTaskCollaterals: () => [{ id: "COL-1" }, { id: "COL-2" }, { id: "COL-3" }],
-    isTaskCollateralExcluded: (_task, id) => id === "COL-2",
-    launchFieldInspection: (...args) => calls.push(args),
-    addTaskHistoryEvent: (_task, event) => history.push(event),
-    addToast: () => {},
-    persistTaskState: () => {}
+    sendInspectionRequests: (...args) => calls.push(args)
   }, ["launchTaskFieldInspection"]);
   context.launchTaskFieldInspection("tsk-1");
-  assert.deepEqual(calls.map((call) => [call[1], call[2].recordHistory]), [["COL-1", false], ["COL-3", false]]);
-  assert.equal(history.length, 2);
-  assert.match(history[0].comment, /2 объектов/);
-  assert.match(history[1].comment, /2 объектам/);
+  assert.deepEqual(calls, [["tsk-1", ["COL-1", "COL-2", "COL-3"]]]);
 });
 
 test("unknown physical inspection method stays blank instead of being inferred from collateral type", () => {
@@ -356,44 +357,19 @@ test("shared factual parameters fall back to the saved visit plan before any vis
   assert.equal(actual.executor, "Мария Петрова");
 });
 
-test("a new mobile visit recomputes actuals and preserves legacy manual field overrides", () => {
-  const task = {
-    id: "s-1126-0001",
-    collateralIds: ["COL-1", "COL-2"],
-    inspectionVisitMethod: "Мобильный оценщик (МО)",
-    inspectionActualSource: "automatic",
-    inspectionActual: { address: "Ручная сводная правка", executor: "Исполнитель 1" },
-    fieldInspectionResults: {
-      "COL-1": { completedAt: "2026-11-24T10:00:00", address: "Первый адрес", method: "Мобильный оценщик (МО)", executor: "Исполнитель 1" }
-    }
-  };
-  const newVisit = { completedAt: "2026-11-24T10:00:00", address: "Второй адрес", method: "Мобильный оценщик (МО)", executor: "Исполнитель 2" };
-  const functions = [
-    extract("launchFieldInspection", "buildFieldInspectionResult"),
-    extract("getInspectionActualParameters", "ensureInspectionActualOverrideModel"),
-    extract("ensureInspectionActualOverrideModel", "formatInspectionDateTimeInput"),
-    extract("formatInspectionDateTimeInput", "updateInspectionActualField")
-  ].join("\n");
-  const context = run(functions, {
+test("single-object send action creates a request and does not synthesize the response", () => {
+  const task = { id: "s-1126-0001", inspectionVisitMethod: "Мобильный оценщик (МО)" };
+  const calls = [];
+  const context = run(extract("launchFieldInspection", "sendInspectionRequests"), {
     getTask: () => task,
-    getCollateral: (id) => ({ id }),
     normalizeInspectionVisitMethod: (value) => value,
     getInspectionVisitMethod: (value) => value.inspectionVisitMethod,
-    isTaskCollateralExcluded: () => false,
-    getInspectionPlan: () => ({ address: "Второй адрес", executor: "Исполнитель 2" }),
-    addTaskHistoryEvent: () => {},
-    buildFieldInspectionResult: () => newVisit,
-    getTaskCollaterals: () => [{ id: "COL-1" }, { id: "COL-2" }],
-    getCollateralObjectIdentifier: (collateral) => collateral.id,
-    fillFieldInspectionPhotos: () => {},
-    upsertFieldInspectionActDocument: () => {},
-    addToast: () => {},
-    persistTaskState: () => {}
+    sendInspectionRequests: (...args) => { calls.push(args); return { sent: 1 }; },
+    addToast: () => {}
   }, ["launchFieldInspection"]);
   context.launchFieldInspection(task.id, "COL-2", { silent: true, recordHistory: false });
-  assert.equal(task.inspectionActual.address, "Ручная сводная правка");
-  assert.equal(task.inspectionActual.executor, "");
-  assert.equal(task.inspectionActual.method, "Мобильный оценщик (МО)");
+  assert.deepEqual(JSON.parse(JSON.stringify(calls)), [["s-1126-0001", ["COL-2"], { recordHistory: false }]]);
+  assert.equal(task.fieldInspectionResults, undefined);
 });
 
 test("exception repeaters use the same individual result stored for each collateral", () => {
@@ -489,6 +465,12 @@ test("inspection workbench keeps collapsed rows lightweight for a 150-object tas
     formatRegistryDateTime: (value) => value,
     getInspectionChecklistProgress: () => "0 из 7",
     getInspectionPhotoProgress: () => "0 из 4",
+    renderInspectionTaskContactsPanel: () => "<contacts></contacts>",
+    normalizeInspectionVisitMethod: () => "",
+    getInspectionVisitMethod: () => "",
+    getInspectionRequestStatusTone: () => "",
+    getInspectionRequestStatusLabel: () => "Не отправлен",
+    getInspectionExecutorContact: () => null,
     renderTaskEgrnOrderAction: () => "",
     renderInspectionTaskSelectedObjectBlock: () => "<form>детали</form>"
   }, ["renderInspectionWorkArea", "renderInspectionWorkbenchObjectRows"]);
@@ -642,12 +624,14 @@ test("printed inspection conclusion uses only the manually entered task outcome"
   let aggregateCalls = 0;
   const context = run(source, {
     getTaskContracts: () => [],
+    hasExplicitTaskDealScope: () => false,
     getContract: () => null,
     getTaskApplication: () => null,
     normalizeApplicationDealProduct: () => "",
     parseNumericInput: () => 0,
     getTaskExpertDefaults: () => ({ result: "Положительное", comment: "", conclusion: "" }),
     isInspectionTaskType: (type) => type === "Первичный осмотр",
+    isInspectionWorkTaskType: (type) => type === "Первичный осмотр",
     getInspectionTaskExpertConclusionOutcome: () => { aggregateCalls += 1; return "Отрицательное"; },
     getTaskExpertConclusionOutcome: () => "Положительное",
     getMainPledgor: () => ({ name: "", idn: "" }),

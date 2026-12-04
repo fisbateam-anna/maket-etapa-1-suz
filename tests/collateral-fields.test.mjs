@@ -543,10 +543,10 @@ test("collateral card keeps removed group marker off the header and follows v7 t
   assert.doesNotMatch(header, /<strong>Номер залога в СУЗ<\/strong>/);
   assert.match(header, /\["contracts", "Договоры и обеспечения"\]/);
   assert.match(header, /\["external", "Проверка предмета залога"\]/);
-  assert.match(contractTable, /<th>Продукт<\/th><th>Номер кредитного договора<\/th><th>Дата кредитного договора<\/th><th>Договор залога<\/th><th>Дата договора залога<\/th><th>Сумма\/лимит<\/th><th>Валюта<\/th>/);
+  assert.match(contractTable, /<th>Продукт<\/th><th>Номер кредитного договора<\/th><th>Дата кредитного договора<\/th><th>Договор залога<\/th><th>Дата договора залога<\/th><th>Статус договора залога<\/th><th>Сумма\/лимит<\/th><th>Валюта<\/th>/);
   assert.match(contractRows, /creditContractNumber/);
   assert.match(contractRows, /pledgeContractNumber/);
-  assert.match(contractTable, /colspan="7"/);
+  assert.match(contractTable, /colspan="8"/);
   assert.match(inspection, /"Место проверки"/);
   assert.match(inspection, /"Состояние объекта"/);
   assert.doesNotMatch(inspection, /"Место осмотра"|"Оценка состояния"/);
@@ -578,7 +578,7 @@ test("collateral contracts table renders linked credit and pledge agreements in 
   const mixedCollateral = initialData.collaterals.find((item) => item.id === "COL-005");
   const html = sandbox.render(mixedCollateral);
   const headers = Array.from(html.matchAll(/<th>(.*?)<\/th>/g), (match) => match[1]);
-  assert.deepEqual(headers, ["Продукт", "Номер кредитного договора", "Дата кредитного договора", "Договор залога", "Дата договора залога", "Сумма/лимит", "Валюта"]);
+  assert.deepEqual(headers, ["Продукт", "Номер кредитного договора", "Дата кредитного договора", "Договор залога", "Дата договора залога", "Статус договора залога", "Сумма/лимит", "Валюта"]);
   assert.match(html, /BG-26\/228/);
   assert.match(html, /LC-26\/316/);
   assert.match(html, /ZL-26\/228-1/);
@@ -594,8 +594,8 @@ test("collateral contracts table renders linked credit and pledge agreements in 
         && (!pledgeDate || candidate.includes(`<td>${pledgeDate}</td>`)));
     return row ? Array.from(row.matchAll(/<td>(.*?)<\/td>/g), (match) => match[1].replace(/\s+/g, " ")) : [];
   };
-  assert.deepEqual(getCells(html, "ZL-26/228-1"), ["Банковская гарантия", "BG-26/228", "05.02.2026", "ZL-26/228-1", "05.02.2026", "2 400 000 000,00", "RUB"]);
-  assert.deepEqual(getCells(html, "ZL-26/316-1"), ["Кредит", "LC-26/316", "18.03.2026", "ZL-26/316-1", "18.03.2026", "800 000 000,00", "RUB"]);
+  assert.deepEqual(getCells(html, "ZL-26/228-1"), ["Банковская гарантия", "BG-26/228", "05.02.2026", "ZL-26/228-1", "05.02.2026", "Активен", "2 400 000 000,00", "RUB"]);
+  assert.deepEqual(getCells(html, "ZL-26/316-1"), ["Кредит", "LC-26/316", "18.03.2026", "ZL-26/316-1", "18.03.2026", "Активен", "800 000 000,00", "RUB"]);
 
   const mergedDuplicateHtml = sandbox.render({
     ...mixedCollateral,
@@ -605,7 +605,7 @@ test("collateral contracts table renders linked credit and pledge agreements in 
     pledgeContractAmount: 123456,
     pledgeContractCurrency: "USD"
   });
-  assert.deepEqual(getCells(mergedDuplicateHtml, "ZL-MERGED"), ["-", "-", "-", "ZL-MERGED", "01.04.2026", "123 456,00", "USD"]);
+  assert.deepEqual(getCells(mergedDuplicateHtml, "ZL-MERGED"), ["-", "-", "-", "ZL-MERGED", "01.04.2026", "Активен", "123 456,00", "USD"]);
 
   const allocatedFallbackHtml = sandbox.render({
     ...mixedCollateral,
@@ -613,23 +613,23 @@ test("collateral contracts table renders linked credit and pledge agreements in 
     pledgeContractNumber: "ZL-ALLOC",
     pledgeContractDate: "2026-04-05"
   });
-  assert.deepEqual(getCells(allocatedFallbackHtml, "ZL-ALLOC"), ["-", "-", "-", "ZL-ALLOC", "05.04.2026", "777,00", "-"]);
+  assert.deepEqual(getCells(allocatedFallbackHtml, "ZL-ALLOC"), ["-", "-", "-", "ZL-ALLOC", "05.04.2026", "Активен", "777,00", "-"]);
 
   const ambiguousLinkHtml = sandbox.render({
     ...mixedCollateral,
     encumbrances: [{ number: "ZL-AMBIGUOUS", date: "2026-04-02", amount: 1000 }]
   });
-  assert.deepEqual(getCells(ambiguousLinkHtml, "ZL-AMBIGUOUS"), ["-", "-", "-", "ZL-AMBIGUOUS", "02.04.2026", "1 000,00", "-"]);
+  assert.deepEqual(getCells(ambiguousLinkHtml, "ZL-AMBIGUOUS"), ["-", "-", "-", "ZL-AMBIGUOUS", "02.04.2026", "Активен", "1 000,00", "-"]);
 
   const uniqueLinkHtml = sandbox.render({
     ...mixedCollateral,
     contractIds: ["CTR-2026-0228"],
     encumbrances: [{ number: "ZL-UNIQUE", date: "2026-04-03", amount: 2000 }]
   });
-  assert.deepEqual(getCells(uniqueLinkHtml, "ZL-UNIQUE"), ["Банковская гарантия", "BG-26/228", "05.02.2026", "ZL-UNIQUE", "03.04.2026", "2 400 000 000,00", "RUB"]);
+  assert.deepEqual(getCells(uniqueLinkHtml, "ZL-UNIQUE"), ["Банковская гарантия", "BG-26/228", "05.02.2026", "ZL-UNIQUE", "03.04.2026", "Активен", "2 400 000 000,00", "RUB"]);
 
   const emptyHtml = sandbox.render({ encumbrances: [] });
-  assert.match(emptyHtml, /<td colspan="7">Договоры и обеспечения не указаны\.<\/td>/);
+  assert.match(emptyHtml, /<td colspan="8">Договоры и обеспечения не указаны\.<\/td>/);
 
   const mainOnlyHtml = sandbox.render({
     ...mixedCollateral,
@@ -641,7 +641,7 @@ test("collateral contracts table renders linked credit and pledge agreements in 
   });
   const mainOnlyRow = Array.from(mainOnlyHtml.matchAll(/<tr>(.*?)<\/tr>/g), (match) => match[1])
     .find((candidate) => candidate.includes("BG-26/228"));
-  assert.deepEqual(Array.from(mainOnlyRow.matchAll(/<td>(.*?)<\/td>/g), (match) => match[1].replace(/\s+/g, " ")), ["Банковская гарантия", "BG-26/228", "05.02.2026", "-", "-", "2 400 000 000,00", "RUB"]);
+  assert.deepEqual(Array.from(mainOnlyRow.matchAll(/<td>(.*?)<\/td>/g), (match) => match[1].replace(/\s+/g, " ")), ["Банковская гарантия", "BG-26/228", "05.02.2026", "-", "-", "-", "2 400 000 000,00", "RUB"]);
 
   const multiPledgeHtml = sandbox.render({
     ...mixedCollateral,
@@ -659,9 +659,9 @@ test("collateral contracts table renders linked credit and pledge agreements in 
   assert.match(multiPledgeHtml, /27\.10\.2026/);
   assert.match(multiPledgeHtml, /27\.11\.2026/);
   assert.match(multiPledgeHtml, /28\.10\.2026/);
-  assert.deepEqual(getCells(multiPledgeHtml, "ZL-MULTI-1", "27.10.2026"), ["Банковская гарантия", "BG-26/228", "05.02.2026", "ZL-MULTI-1", "27.10.2026", "2 400 000 000,00", "RUB"]);
-  assert.deepEqual(getCells(multiPledgeHtml, "ZL-MULTI-1", "27.11.2026"), ["Кредит", "LC-26/316", "18.03.2026", "ZL-MULTI-1", "27.11.2026", "800 000 000,00", "RUB"]);
-  assert.deepEqual(getCells(multiPledgeHtml, "ZL-MULTI-2", "28.10.2026"), ["-", "-", "-", "ZL-MULTI-2", "28.10.2026", "-", "-"]);
+  assert.deepEqual(getCells(multiPledgeHtml, "ZL-MULTI-1", "27.10.2026"), ["Банковская гарантия", "BG-26/228", "05.02.2026", "ZL-MULTI-1", "27.10.2026", "Активен", "2 400 000 000,00", "RUB"]);
+  assert.deepEqual(getCells(multiPledgeHtml, "ZL-MULTI-1", "27.11.2026"), ["Кредит", "LC-26/316", "18.03.2026", "ZL-MULTI-1", "27.11.2026", "Активен", "800 000 000,00", "RUB"]);
+  assert.deepEqual(getCells(multiPledgeHtml, "ZL-MULTI-2", "28.10.2026"), ["-", "-", "-", "ZL-MULTI-2", "28.10.2026", "Активен", "-", "-"]);
 
   const dateOnlyHtml = sandbox.render({
     ...mixedCollateral,
@@ -675,7 +675,7 @@ test("collateral contracts table renders linked credit and pledge agreements in 
   });
   const dateOnlyRow = Array.from(dateOnlyHtml.matchAll(/<tr>(.*?)<\/tr>/g), (match) => match[1])
     .find((candidate) => candidate.includes("<td>29.10.2026</td>"));
-  assert.deepEqual(Array.from(dateOnlyRow.matchAll(/<td>(.*?)<\/td>/g), (match) => match[1]), ["-", "-", "-", "-", "29.10.2026", "-", "-"]);
+  assert.deepEqual(Array.from(dateOnlyRow.matchAll(/<td>(.*?)<\/td>/g), (match) => match[1]), ["-", "-", "-", "-", "29.10.2026", "Активен", "-", "-"]);
 
   const linkedContract = contractFixture.contracts.find((contract) => contract.id === "CTR-2026-0228");
   linkedContract.limit = "";
@@ -687,7 +687,7 @@ test("collateral contracts table renders linked credit and pledge agreements in 
     pledgeContractNumber: "",
     pledgeContractDate: ""
   });
-  assert.deepEqual(getCells(pledgeAmountFallbackHtml, "ZL-USD"), ["-", "BG-26/228", "05.02.2026", "ZL-USD", "30.10.2026", "2 000,00", "USD"]);
+  assert.deepEqual(getCells(pledgeAmountFallbackHtml, "ZL-USD"), ["-", "BG-26/228", "05.02.2026", "ZL-USD", "30.10.2026", "Активен", "2 000,00", "USD"]);
 });
 
 test("import template columns follow v8 and vary only by the selected collateral type", () => {

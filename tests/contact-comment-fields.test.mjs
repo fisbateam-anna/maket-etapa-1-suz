@@ -29,7 +29,7 @@ test("shared contact table uses the same ordered columns and distinct comment fi
   );
   const headers = [
     "Роль",
-    "ФИО / наименование",
+    "ФИО",
     "Телефон контактного лица",
     "Применяется к",
     "Комментарий инициатора",
@@ -76,6 +76,8 @@ test("application and task contact rows render both comments as distinct control
   }, "inspection-contact-field", 'data-contact-key="contact-1"', "<td>Текущая задача</td>", { initiatorCommentReadOnly: true });
 
   for (const html of [applicationHtml, taskHtml]) {
+    assert.match(html, /placeholder="ФИО контактного лица"/);
+    assert.match(html, /aria-label="ФИО контактного лица"/);
     assert.match(html, /aria-label="Комментарий инициатора"/);
     assert.match(html, /aria-label="Комментарий исполнителя"/);
     assert.match(html, /data-application-contact-field="initiatorComment"|data-inspection-contact-field="initiatorComment"/);
@@ -83,6 +85,21 @@ test("application and task contact rows render both comments as distinct control
   }
   assert.match(applicationHtml, /data-application-contact-field="executorComment"[^>]*readonly/);
   assert.match(taskHtml, /data-inspection-contact-field="initiatorComment"[^>]*readonly/);
+});
+
+test("task history labels the contact name field as ФИО", () => {
+  const labelHistoryField = extract(
+    "function getTaskHistoryControlLabel",
+    "\nfunction recordTaskHistoryFieldChange",
+    {},
+    "getTaskHistoryControlLabel"
+  );
+  const field = {
+    dataset: { inspectionContactField: "name" },
+    matches: (selector) => selector === "[data-inspection-contact-field]"
+  };
+
+  assert.equal(labelHistoryField(field), "ФИО");
 });
 
 test("legacy application comment normalizes to initiator comment, while explicit values stay separate", () => {

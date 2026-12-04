@@ -312,6 +312,14 @@ export const employees = [
   "Ольга Никифорова"
 ];
 
+// Demo directory; in the production system these attributes come from the user database.
+export const employeeDirectory = employees.map((name, index) => ({
+  name,
+  login: `employee${String(index + 1).padStart(2, "0")}`,
+  role: roles.find((item) => item.user === name)?.label || "Сотрудник банка",
+  phone: `+7 900 000-00-${String(index + 1).padStart(2, "0")}`
+}));
+
 export const taskTypes = [
   "Первичный осмотр",
   "Повторный осмотр",
@@ -1337,6 +1345,7 @@ export const initialData = {
       applicationSubtype: "Переоценка",
       applicationPurpose: "Переоценка действующего обеспечения",
       initiator: "Мария Петрова",
+      verifier: "Анна Кузнецова",
       initiatorSegment: "МСБ",
       clientName: "ООО СеверТекстиль",
       participantName: "ООО СеверТекстиль",
@@ -1362,7 +1371,11 @@ export const initialData = {
         }
       ],
       collateralIds: ["COL-001", "COL-004"],
-      taskIds: ["tsk-18062026-004", "tsk-18062026-001"]
+      taskIds: ["tsk-18062026-004", "tsk-18062026-001"],
+      history: [
+        { date: "2026-06-01 08:35", user: "Анна Кузнецова", action: "Принятие заявки в работу", status: "В работе", oldValue: "Новая", newValue: "В работе", comment: "Заявка принята в работу верификатором управления оценки." },
+        { date: "2026-06-01 08:00", user: "Мария Петрова", action: "Отправка заявки", status: "Новая", oldValue: "Черновик", newValue: "Новая", comment: "Заявка на переоценку складского комплекса и оборудования отправлена на проверку." }
+      ]
     },
     {
       id: "app-15062026-001",

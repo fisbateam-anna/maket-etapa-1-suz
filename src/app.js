@@ -1,7 +1,7 @@
-import { navItems, roles, employees, taskTypes, initialData, seedTaskNumberAliases, reportCatalog, marketAnalogs, taskSourceChannels, printFormCatalog, migrationBatches, FT_COLLATERAL_SUBTYPE_OPTIONS, resolveCollateralSubtype, normalizeCollateralCreationDates } from "./data.js?v=application-credit-demo-20261201-r1";
+import { navItems, roles, employees, employeeDirectory, taskTypes, initialData, seedTaskNumberAliases, reportCatalog, marketAnalogs, taskSourceChannels, printFormCatalog, migrationBatches, FT_COLLATERAL_SUBTYPE_OPTIONS, resolveCollateralSubtype, normalizeCollateralCreationDates } from "./data.js?v=contact-name-task-deal-link-20261204";
 import { LEGACY_OBJECT_NUMBER_ALIASES, migrateSavedObjectNumbers, getNextMonthlyApplicationNumber, getNextMonthlyTaskNumber, getNextMonthlyCollateralNumber, normalizeCollateralSuzNumbers } from "./object-numbering.js?v=monthly-application-collateral-numbers-20261124-r3";
 import { resolveTaskAuthorName } from "./task-author.js?v=application-multi-return-resume-20261026-r1";
-import { hydrateApplicationDemoData } from "./application-demo-data.js?v=application-credit-demo-20261201-r1";
+import { hydrateApplicationDemoData } from "./application-demo-data.js?v=valuation-workflow-demo-20261203-r1";
 import { buildTaskConclusionSummary, toConclusionDateInputValue } from "./task-conclusion-summary.js?v=application-task-conclusions-20261125-r1";
 import { buildApplicationConclusionCsv } from "./application-conclusion.js?v=application-verifier-workflow-20261130-r1";
 
@@ -1757,25 +1757,39 @@ function enrichTaskApplications(data) {
   data.applications = data.applications || [];
   data.tasks = (data.tasks || []).map((task) => {
     const collaterals = getDataTaskCollaterals(data, task);
-    const contract = findDataContract(data, task.contractId || task.contractNumber)
-      || findDataContract(data, collaterals[0]?.contractIds?.[0]);
-    const application = findDataApplicationForTask(data, task, contract, collaterals)
+    const taskContract = findDataContract(data, task.contractId || task.contractNumber);
+    const application = findDataApplication(data, task.applicationId || task.applicationNumber)
+      || findDataApplicationByCollaterals(data, collaterals)
+      || findDataApplicationByContract(data, taskContract);
+    const hasExplicitScope = hasExplicitApplicationDealRows(application);
+    const scopedContracts = hasExplicitScope
+      ? (application.deals || [])
+        .map((row) => findDataContract(data, row.contractId || row.contractNumber))
+        .filter(Boolean)
+      : [];
+    const contract = hasExplicitScope
+      ? scopedContracts.find((item) => item.id === taskContract?.id) || scopedContracts[0] || null
+      : taskContract || findDataContract(data, collaterals[0]?.contractIds?.[0]);
+    const resolvedApplication = application
       || ensureDataApplicationForTask(data, task, contract, collaterals);
-    if (!application) return task;
-    updateDataApplicationLinks(application, task, contract, collaterals);
+    if (!resolvedApplication) return task;
+    updateDataApplicationLinks(resolvedApplication, task, contract, collaterals);
     return {
       ...task,
-      applicationId: application.id,
-      applicationNumber: application.number,
-      applicationSource: application.source || task.applicationSource || "Ручное создание",
-      contractNumber: task.contractNumber || contract?.number || application.contractNumber || "",
-      dealClientName: task.dealClientName || application.clientName || application.participantName || contract?.clientName || "",
-      dealClientInn: task.dealClientInn || application.participantInn || contract?.inn || collaterals[0]?.clientId || "",
-      dealProduct: normalizeApplicationDealProduct(task.dealProduct || application.product, contract?.product),
-      dealLimit: task.dealLimit || application.limit || contract?.limit || "",
-      dealCurrency: task.dealCurrency ?? application.currency ?? contract?.currency ?? "RUB",
-      participantName: task.participantName || application.participantName || contract?.clientName || collaterals[0]?.clientName || "",
-      participantInn: task.participantInn || application.participantInn || contract?.inn || collaterals[0]?.clientId || ""
+      applicationId: resolvedApplication.id,
+      applicationNumber: resolvedApplication.number,
+      applicationSource: resolvedApplication.source || task.applicationSource || "Ручное создание",
+      contractId: hasExplicitScope ? contract?.id || "" : task.contractId || contract?.id || "",
+      contractNumber: hasExplicitScope ? contract?.number || "" : task.contractNumber || contract?.number || resolvedApplication.contractNumber || "",
+      dealClientName: hasExplicitScope ? contract?.clientName || "" : task.dealClientName || resolvedApplication.clientName || resolvedApplication.participantName || contract?.clientName || "",
+      dealClientInn: hasExplicitScope ? contract?.inn || "" : task.dealClientInn || resolvedApplication.participantInn || contract?.inn || collaterals[0]?.clientId || "",
+      dealProduct: hasExplicitScope
+        ? normalizeApplicationDealProduct(contract?.product)
+        : normalizeApplicationDealProduct(task.dealProduct || resolvedApplication.product, contract?.product),
+      dealLimit: hasExplicitScope ? contract?.limit || "" : task.dealLimit || resolvedApplication.limit || contract?.limit || "",
+      dealCurrency: hasExplicitScope ? contract?.currency ?? "" : task.dealCurrency ?? resolvedApplication.currency ?? contract?.currency ?? "RUB",
+      participantName: task.participantName || resolvedApplication.participantName || contract?.clientName || collaterals[0]?.clientName || "",
+      participantInn: task.participantInn || resolvedApplication.participantInn || contract?.inn || collaterals[0]?.clientId || ""
     };
   });
   return data;
@@ -1823,14 +1837,19 @@ function buildDataInitialTaskForApplication(data, application) {
   const primaryCollateralId = collateralIds[0];
   const collaterals = collateralIds.map((id) => (data.collaterals || []).find((item) => item.id === id)).filter(Boolean);
   const primaryCollateral = collaterals[0] || null;
-  const contract = getDataApplicationPrimaryContract(data, application, primaryCollateral);
+  const hasExplicitDeals = hasExplicitApplicationDealRows(application);
+  const applicationDeals = hasExplicitDeals ? application.deals : [];
+  const primaryDeal = applicationDeals[0] || null;
+  const contract = hasExplicitDeals
+    ? findDataContract(data, primaryDeal?.contractId || primaryDeal?.contractNumber)
+    : getDataApplicationPrimaryContract(data, application, primaryCollateral);
   const taskType = getApplicationInitialTaskType(application.applicationType, application.applicationSubtype);
   const createdAt = application.createdAt || formatTaskHistoryDate(new Date());
   const clientName = application.clientName || application.participantName || contract?.clientName || primaryCollateral?.clientName || "Клиент не указан";
   const clientInn = application.participantInn || application.inn || contract?.inn || primaryCollateral?.clientId || "";
-  const product = normalizeApplicationDealProduct(application.product || application.products?.[0], contract?.product);
-  const limit = parseNumericInput(application.limit ?? contract?.limit ?? 0);
-  const currency = application.currency || contract?.currency || "RUB";
+  const product = normalizeApplicationDealProduct(hasExplicitDeals ? primaryDeal?.product : application.product || application.products?.[0], contract?.product);
+  const limit = parseNumericInput(hasExplicitDeals ? primaryDeal?.limit ?? contract?.limit ?? 0 : application.limit ?? contract?.limit ?? 0);
+  const currency = hasExplicitDeals ? primaryDeal?.currency || contract?.currency || "" : application.currency || contract?.currency || "RUB";
   const task = normalizeTaskRecord({
     id: getNextDataTaskId(data, application, taskType),
     type: taskType,
@@ -1847,8 +1866,8 @@ function buildDataInitialTaskForApplication(data, application) {
     dealCurrency: currency,
     participantName: application.participantName || clientName,
     participantInn: clientInn,
-    contractId: contract?.id || application.contractId || "",
-    contractNumber: application.contractNumber || contract?.number || "",
+    contractId: contract?.id || (hasExplicitDeals ? "" : application.contractId || ""),
+    contractNumber: (hasExplicitDeals ? primaryDeal?.contractNumber || contract?.number : application.contractNumber || contract?.number) || "",
     assignee: getDefaultTaskAssigneeForType(taskType),
     status: "Назначена",
     dueDate: getDefaultInitialTaskDueDate(createdAt),
@@ -1890,6 +1909,10 @@ function getDataApplicationCollateralIds(data, application) {
 
 function getDataApplicationPrimaryContract(data, application, primaryCollateral) {
   const dealRows = Array.isArray(application?.deals) ? application.deals : [];
+  if (hasExplicitApplicationDealRows(application)) {
+    const contractIds = uniqueItems(dealRows.flatMap((row) => [row.contractId, findDataContract(data, row.contractNumber)?.id]).filter(Boolean));
+    return contractIds.map((id) => findDataContract(data, id)).find(Boolean) || null;
+  }
   const contractIds = uniqueItems([
     application?.contractId,
     ...(application?.contractIds || []),
@@ -2010,9 +2033,16 @@ function getDataApplicationInitiatorSegment(application) {
 
 function updateDataApplicationLinks(application, task, contract, collaterals) {
   if (!application.createdAt) application.createdAt = task.createdAt || getTaskCreatedDateTime(task);
-  if (contract && !application.contractId) application.contractId = contract.id;
-  if (contract && !application.contractNumber) application.contractNumber = contract.number;
-  if (contract) application.contractIds = [...new Set([...(application.contractIds || []), contract.id])];
+  if (hasExplicitApplicationDealRows(application)) {
+    const dealRows = application.deals || [];
+    application.contractIds = uniqueItems(dealRows.map((row) => row.contractId));
+    application.contractId = dealRows[0]?.contractId || "";
+    application.contractNumber = dealRows[0]?.contractNumber || "";
+  } else {
+    if (contract && !application.contractId) application.contractId = contract.id;
+    if (contract && !application.contractNumber) application.contractNumber = contract.number;
+    if (contract) application.contractIds = [...new Set([...(application.contractIds || []), contract.id])];
+  }
   if (!application.clientName) application.clientName = application.participantName || contract?.clientName || collaterals[0]?.clientName || "";
   application.clientNames = application.clientName ? [application.clientName] : [];
   if (!application.participantName) application.participantName = application.clientName;
@@ -2167,7 +2197,6 @@ const state = {
   },
   taskRegistryCollateralDrawer: null,
   applicationTaskConclusionsExpanded: {},
-  applicationTaskExclusionSelection: {},
   pendingTaskRegistryCollateralDrawerFocusTaskId: "",
   applicationRegistryCollateralDrawer: null,
   pendingApplicationRegistryCollateralDrawerFocusNumber: "",
@@ -2254,6 +2283,7 @@ const state = {
   taskCollateralGroupExpanded: {},
   taskCardTabs: {},
   inspectionWorkspace: {},
+  inspectionChecklistExpanded: {},
   newTask: {
     key: "",
     type: "Первичный осмотр",
@@ -2630,6 +2660,16 @@ function getRoute() {
   return window.location.hash.replace(/^#/, "") || getDefaultRouteForRole(getRole());
 }
 
+function getRouteAfterRoleChange(role, currentRoute = getRoute()) {
+  const [path] = currentRoute.split("?");
+  const applicationMatch = path.match(/^\/app\/applications\/([^/]+)$/);
+  if (applicationMatch && applicationMatch[1] !== "new" && hasPermission(role, "appRegView")) {
+    const application = getApplication(decodeURIComponent(applicationMatch[1]));
+    if (application && isApplicationVisibleInRegistry(application, role)) return currentRoute;
+  }
+  return getDefaultRouteForRole(role);
+}
+
 function replaceEntityCardUrl(prefix, requestedId, canonicalId, query) {
   if (!canonicalId || requestedId === canonicalId) return;
   const resolvedId = legacyObjectNumberAliases[canonicalId] || canonicalId;
@@ -2865,8 +2905,65 @@ function getApplicationCollaterals(application) {
   return [...ids].map(getCollateral).filter(Boolean);
 }
 
+function getApplicationActiveCollaterals(application) {
+  return getApplicationCollaterals(application).filter((collateral) => !isApplicationCollateralExcluded(application, collateral.id));
+}
+
+function hasExplicitApplicationDealRows(application) {
+  return Array.isArray(application?.deals)
+    && (application.deals.length > 0 || application.dealScopeExplicit === true);
+}
+
+function getTaskApplicationDealScopeRows(task, application = getTaskApplication(task)) {
+  const applicationRows = getApplicationDealRows(application);
+  if (!Array.isArray(task?.applicationDealsSnapshot)) return applicationRows;
+
+  const rowsByKey = new Map();
+  const getKey = (row) => {
+    const contract = getContract(row.contractId) || getContractByNumber(row.contractNumber);
+    const contractId = contract?.id || row.contractId;
+    if (contractId) return `contract:${contractId}`;
+    const contractNumber = String(row.contractNumber || "").trim().toLocaleLowerCase("ru-RU");
+    return contractNumber ? `number:${contractNumber}` : `row:${row.id}`;
+  };
+
+  task.applicationDealsSnapshot.forEach((row, index) => {
+    const normalized = normalizeApplicationDealRow(row, index);
+    rowsByKey.set(getKey(normalized), normalized);
+  });
+  applicationRows.forEach((row) => {
+    const key = getKey(row);
+    const snapshotRow = rowsByKey.get(key);
+    if (snapshotRow) {
+      snapshotRow.includedInApplication = row.includedInApplication;
+      return;
+    }
+    rowsByKey.set(key, row);
+  });
+  return [...rowsByKey.values()];
+}
+
+function createTaskApplicationDealsSnapshot(application, collaterals = []) {
+  if (!hasExplicitApplicationDealRows(application)) return null;
+  const taskCollateralIds = new Set((collaterals || []).map((item) => item?.id).filter(Boolean));
+  return getApplicationDealRows(application).map((row) => ({
+    ...row,
+    collateralIds: (row.collateralIds || []).filter((collateralId) => taskCollateralIds.has(collateralId)),
+    pledgeContractLinks: normalizeApplicationPledgeContractLinks(row.pledgeContractLinks)
+      .map((link) => ({ ...link, collateralIds: link.collateralIds.filter((collateralId) => taskCollateralIds.has(collateralId)) }))
+      .filter((link) => link.collateralIds.length)
+  }));
+}
+
 function getApplicationContracts(application) {
   if (!application) return [];
+  if (hasExplicitApplicationDealRows(application)) {
+    const ids = new Set(getApplicationDealRows(application).flatMap((row) => [
+      row.contractId,
+      getContractByNumber(row.contractNumber)?.id
+    ]).filter(Boolean));
+    return [...ids].map(getContract).filter(Boolean);
+  }
   const ids = new Set([
     ...(application.contractIds || []),
     application.contractId,
@@ -2959,7 +3056,13 @@ function getApplicationInitiatorSegment(application) {
 }
 
 function getApplicationContractNumber(application) {
-  return getApplicationContracts(application).map((contract) => contract.number).join(", ") || application?.contractNumber || "-";
+  if (hasExplicitApplicationDealRows(application)) {
+    return uniqueItems(getApplicationDealRows(application)
+      .map((row) => row.contractNumber || getContract(row.contractId)?.number)
+      .filter(Boolean)).join(", ") || "-";
+  }
+  const contracts = getApplicationContracts(application).map((contract) => contract.number);
+  return contracts.join(", ") || application?.contractNumber || "-";
 }
 
 function getContractsByNumberList(value) {
@@ -2970,6 +3073,12 @@ function getContractsByNumberList(value) {
 
 function getApplicationProducts(application) {
   const contractProducts = getApplicationContracts(application).map((contract) => contract.product);
+  if (hasExplicitApplicationDealRows(application)) {
+    return normalizeApplicationDealProducts([
+      ...getApplicationDealRows(application).map((row) => row.product),
+      ...contractProducts
+    ].filter(Boolean));
+  }
   return normalizeApplicationDealProducts([
     ...getApplicationDealRows(application).map((row) => row.product),
     ...(application?.products || []),
@@ -2984,7 +3093,10 @@ function getApplicationProductSummary(application) {
 
 function getApplicationCurrencyTotals(application) {
   const contracts = getApplicationContracts(application);
-  const dealRows = getApplicationDealRows(application).filter((row) => parseNumericInput(row.limit));
+  const dealRows = (hasExplicitApplicationDealRows(application)
+    ? getApplicationDealRows(application)
+    : getApplicationDealRows(application)).filter((row) => parseNumericInput(row.limit));
+  if (hasExplicitApplicationDealRows(application) && !dealRows.length) return [];
   const rows = dealRows.length
     ? dealRows.map((row) => ({ amount: parseNumericInput(row.limit), currency: row.currency || "RUB" }))
     : contracts.length > 1
@@ -3006,11 +3118,18 @@ function getApplicationLimitSummary(application) {
 
 function getApplicationCurrencySummary(application) {
   const currencies = uniqueItems([
-    ...getApplicationDealRows(application).map((row) => row.currency),
+    ...(hasExplicitApplicationDealRows(application)
+      ? getApplicationDealRows(application).map((row) => row.currency)
+      : getApplicationDealRows(application).map((row) => row.currency)),
     application?.currency,
     ...getApplicationContracts(application).map((contract) => contract.currency)
   ].filter(Boolean));
-  return currencies.join(", ") || "-";
+  return (hasExplicitApplicationDealRows(application)
+    ? uniqueItems([
+      ...getApplicationDealRows(application).map((row) => row.currency),
+      ...getApplicationContracts(application).map((contract) => contract.currency)
+    ].filter(Boolean)).join(", ")
+    : currencies.join(", ")) || "-";
 }
 
 function getTaskApplication(task) {
@@ -3087,27 +3206,32 @@ function ensureTaskApplication(payload, taskId, contract, collaterals, taskCreat
     currency
   });
   if (existing) {
+    const hasExplicitDeals = hasExplicitApplicationDealRows(existing);
     existing.createdAt = existing.createdAt || taskCreatedAt || formatTaskHistoryDate(new Date());
     existing.applicationType = existing.applicationType || getApplicationTypeForTaskType(payload.type);
     existing.applicationSubtype = existing.applicationSubtype || getApplicationSubtypeForTaskType(payload.type);
     existing.applicationPurpose = existing.applicationPurpose || getDefaultApplicationPurpose(existing.applicationType, existing.applicationSubtype);
     existing.initiator = existing.initiator || getRole().user;
-    existing.contractId = existing.contractId || contract?.id || "";
-    existing.contractNumber = existing.contractNumber || contractNumber;
-    existing.contractIds = [...new Set([...(existing.contractIds || []), contract?.id].filter(Boolean))];
+    if (!hasExplicitDeals) {
+      existing.contractId = existing.contractId || contract?.id || "";
+      existing.contractNumber = existing.contractNumber || contractNumber;
+      existing.contractIds = [...new Set([...(existing.contractIds || []), contract?.id].filter(Boolean))];
+    }
     existing.clientName = existing.clientName || clientName;
     existing.clientNames = existing.clientName ? [existing.clientName] : [];
     existing.participantName = existing.participantName || payload.participantName || clientName;
     existing.participantInn = existing.participantInn || clientInn;
     existing.clientInns = existing.participantInn ? [existing.participantInn] : [];
-    existing.product = existing.product || product;
-    existing.limit = existing.limit || limit || 0;
-    existing.currency = existing.currency || currency;
+    if (!hasExplicitDeals) {
+      existing.product = existing.product || product;
+      existing.limit = existing.limit || limit || 0;
+      existing.currency = existing.currency || currency;
+    }
     existing.initiatorSegment = existing.initiatorSegment || getApplicationInitiatorSegment(existing);
     existing.collateralIds = [...new Set([...(existing.collateralIds || []), ...collaterals.map((item) => item.id)])];
     existing.taskIds = [...new Set([...(existing.taskIds || []), taskId])];
     existing.deals = Array.isArray(existing.deals) ? existing.deals : [];
-    const hasDeal = existing.deals.some((row) =>
+    const hasDeal = hasExplicitDeals || existing.deals.some((row) =>
       String(row.contractNumber || "") === String(deal.contractNumber || "")
       && String(row.product || "") === String(deal.product || "")
     );
@@ -3159,7 +3283,7 @@ function getTaskCollateralIds(task) {
 }
 
 function getTaskActiveCollateral(task, collaterals) {
-  const availableCollaterals = collaterals.filter((item) => !isTaskCollateralExcluded(task, item.id));
+  const availableCollaterals = collaterals.filter((item) => !isTaskCollateralExcludedFromActiveWork(task, item.id));
   const activeId = state.taskActiveCollateral[task.id] || task.collateralId;
   return availableCollaterals.find((item) => item.id === activeId) || availableCollaterals[0] || null;
 }
@@ -3315,14 +3439,16 @@ function normalizeApplicationPledgeContractLinks(value = []) {
     const date = String(item?.date || item?.pledgeContractDate || "").trim();
     const collateralIds = uniqueItems([...(item?.collateralIds || []), item?.collateralId].filter(Boolean));
     if (!collateralIds.length || (!number && !date)) return;
-    const originNumber = String(item?.originNumber || "").trim();
-    const originDate = String(item?.originDate || "").trim();
+    const hasOriginNumber = Object.hasOwn(item || {}, "originNumber");
+    const hasOriginDate = Object.hasOwn(item || {}, "originDate");
+    const originNumber = String(item?.originNumber ?? "").trim();
+    const originDate = String(item?.originDate ?? "").trim();
     const link = {
       number,
       date,
       collateralIds,
-      ...(originNumber ? { originNumber } : {}),
-      ...(originDate ? { originDate } : {})
+      ...(hasOriginNumber ? { originNumber } : {}),
+      ...(hasOriginDate ? { originDate } : {})
     };
     links.set(getApplicationPledgeContractLinkKey(link), link);
   });
@@ -3339,6 +3465,10 @@ function getApplicationPledgeContractLinkKey(link = {}) {
 function normalizeApplicationDealRow(row = {}, index = 0) {
   const contract = getContract(row.contractId) || getContractByNumber(row.contractNumber);
   const limit = parseNumericInput(row.limit ?? row.amount ?? contract?.limit ?? 0);
+  const pledgeContractLinks = normalizeApplicationPledgeContractLinks(row.pledgeContractLinks);
+  const includedInApplication = Object.hasOwn(row, "includedInApplication")
+    ? (row.includedInApplication === true || ["true", "да", "on", "1"].includes(String(row.includedInApplication ?? "").trim().toLocaleLowerCase("ru-RU")))
+    : Boolean(row.contractId || row.contractNumber || contract?.id);
   return {
     id: row.id || `deal-${index + 1}`,
     clientName: row.clientName || row.name || contract?.clientName || "",
@@ -3350,59 +3480,92 @@ function normalizeApplicationDealRow(row = {}, index = 0) {
     limit: limit || "",
     currency: row.currency ?? contract?.currency ?? "RUB",
     collateralIds: uniqueItems([...(row.collateralIds || []), ...parseListValue(row.collateralId)].filter(Boolean)),
-    pledgeContractLinks: normalizeApplicationPledgeContractLinks(row.pledgeContractLinks),
+    pledgeContractLinks,
+    includedInApplication,
     comment: row.comment || ""
   };
 }
 
+function ensureApplicationClientCreditDealRows(rows, clientName, clientInn) {
+  const contracts = getApplicationClientCreditContracts(clientName, clientInn);
+  const isEmptyRow = (row) => !row.isManualDraftRow && !row.contractId && !row.contractNumber && !row.product && !row.limit
+    && !row.pledgeContractLinks?.length;
+  contracts.forEach((contract) => {
+    const exists = rows.some((row) => row.contractId === contract.id
+      || String(row.contractNumber || "").trim().toLocaleLowerCase("ru-RU") === String(contract.number || "").trim().toLocaleLowerCase("ru-RU"));
+    if (exists) return;
+    const row = normalizeApplicationDealRow({
+      id: `deal-client-${contract.id}`,
+      clientName: contract.clientName,
+      inn: contract.inn,
+      contractId: contract.id,
+      contractNumber: contract.number,
+      contractDate: contract.startDate,
+      product: contract.product,
+      limit: contract.limit,
+      currency: contract.currency,
+      includedInApplication: false
+    }, rows.length);
+    const emptyIndex = rows.findIndex(isEmptyRow);
+    if (emptyIndex >= 0) rows.splice(emptyIndex, 1, row);
+    else rows.push(row);
+  });
+  return rows;
+}
+
 function getApplicationDealRows(application) {
   if (!application) return [];
-  if (Array.isArray(application.deals) && application.deals.length) {
-    const clientName = application.clientName || application.participantName || "";
-    const inn = application.participantInn || application.inn || "";
-    return application.deals.map((row, index) => normalizeApplicationDealRow({
+  const clientName = application.clientName || application.participantName || "";
+  const inn = application.participantInn || application.inn || "";
+  let rows = [];
+  if (hasExplicitApplicationDealRows(application)) {
+    rows = application.deals.map((row, index) => normalizeApplicationDealRow({
       ...row,
       clientName: clientName || row.clientName,
       inn: inn || row.inn
     }, index));
-  }
-  const contractIds = new Set([...(application.contractIds || []), application.contractId].filter(Boolean));
-  parseListValue(application.contractNumber).forEach((number) => {
-    const contract = getContractByNumber(number);
-    if (contract) contractIds.add(contract.id);
-  });
-  const contracts = [...contractIds].map(getContract).filter(Boolean);
-  if (contracts.length) {
-    return contracts.map((contract, index) => {
-      const collateralIds = (application.collateralIds || [])
-        .filter((id) => getCollateral(id)?.contractIds?.includes(contract.id));
-      return normalizeApplicationDealRow({
-        id: `deal-${index + 1}`,
-        clientName: contract.clientName,
-        inn: contract.inn,
-        contractId: contract.id,
-        contractNumber: contract.number,
-        contractDate: contract.startDate,
-        product: contract.product,
-        limit: contract.limit,
-        currency: contract.currency,
-        collateralIds: collateralIds.length || contracts.length > 1 ? collateralIds : application.collateralIds || []
-      }, index);
+  } else {
+    const contractIds = new Set([...(application.contractIds || []), application.contractId].filter(Boolean));
+    parseListValue(application.contractNumber).forEach((number) => {
+      const contract = getContractByNumber(number);
+      if (contract) contractIds.add(contract.id);
     });
+    const contracts = [...contractIds].map(getContract).filter(Boolean);
+    if (contracts.length) {
+      rows = contracts.map((contract, index) => {
+        const collateralIds = (application.collateralIds || [])
+          .filter((id) => getCollateral(id)?.contractIds?.includes(contract.id));
+        return normalizeApplicationDealRow({
+          id: `deal-${index + 1}`,
+          clientName: contract.clientName,
+          inn: contract.inn,
+          contractId: contract.id,
+          contractNumber: contract.number,
+          contractDate: contract.startDate,
+          product: contract.product,
+          limit: contract.limit,
+          currency: contract.currency,
+          collateralIds: collateralIds.length || contracts.length > 1 ? collateralIds : application.collateralIds || []
+        }, index);
+      });
+    } else {
+      const hasLegacyDeal = application.clientName || application.participantName || application.participantInn || application.product || application.limit;
+      if (hasLegacyDeal) {
+        rows = [normalizeApplicationDealRow({
+          id: "deal-1",
+          clientName,
+          inn,
+          contractNumber: application.contractNumber,
+          contractDate: application.contractDate,
+          product: application.product,
+          limit: application.limit,
+          currency: application.currency,
+          collateralIds: application.collateralIds || []
+        })];
+      }
+    }
   }
-  const hasLegacyDeal = application.clientName || application.participantName || application.participantInn || application.product || application.limit;
-  if (!hasLegacyDeal) return [];
-  return [normalizeApplicationDealRow({
-    id: "deal-1",
-    clientName: application.clientName || application.participantName,
-    inn: application.participantInn || application.inn,
-    contractNumber: application.contractNumber,
-    contractDate: application.contractDate,
-    product: application.product,
-    limit: application.limit,
-    currency: application.currency,
-    collateralIds: application.collateralIds || []
-  })];
+  return ensureApplicationClientCreditDealRows(rows, clientName, inn);
 }
 
 function getApplicationDealText(row) {
@@ -3422,9 +3585,15 @@ function isInternalTaskParty(value) {
 }
 
 function getTaskContracts(task, collaterals = getTaskCollaterals(task)) {
+  const application = getTaskApplication(task);
+  const hasExplicitScope = hasExplicitTaskDealScope(task, application);
+  if (hasExplicitScope) {
+    const scopedRows = getTaskApplicationDealScopeRows(task, application);
+    const ids = scopedRows.flatMap((row) => [row.contractId, getContractByNumber(row.contractNumber)?.id]).filter(Boolean);
+    return uniqueItems(ids).map(getContract).filter(Boolean);
+  }
   const ids = [];
   collaterals.forEach((collateral) => ids.push(...(collateral.contractIds || [])));
-  const application = getTaskApplication(task);
   if (application?.contractId) ids.push(application.contractId);
   if (application?.contractIds?.length) ids.push(...application.contractIds);
   if (application) {
@@ -3446,14 +3615,46 @@ function getTaskContracts(task, collaterals = getTaskCollaterals(task)) {
   return uniqueItems(ids).map(getContract).filter(Boolean);
 }
 
+function hasExplicitTaskDealScope(task, application = getTaskApplication(task)) {
+  return Array.isArray(task?.applicationDealsSnapshot) || hasExplicitApplicationDealRows(application);
+}
+
 function getTaskActiveContracts(task, activeCollateral) {
   const application = getTaskApplication(task);
+  const hasExplicitScope = hasExplicitTaskDealScope(task, application);
+  if (hasExplicitScope) {
+    const scopedRows = getTaskApplicationDealScopeRows(task, application);
+    const scopedContractIds = uniqueItems(scopedRows.flatMap((row) => [row.contractId, getContractByNumber(row.contractNumber)?.id]).filter(Boolean));
+    const collateralContractIds = new Set(activeCollateral?.contractIds || []);
+    const relatedRows = activeCollateral
+      ? scopedRows.filter((row) => {
+        const rowContractId = row.contractId || getContractByNumber(row.contractNumber)?.id;
+        return (rowContractId && collateralContractIds.has(rowContractId))
+          || (row.collateralIds || []).includes(activeCollateral.id)
+          || normalizeApplicationPledgeContractLinks(row.pledgeContractLinks).some((link) => link.collateralIds.includes(activeCollateral.id));
+      })
+      : scopedRows;
+    const relatedIds = uniqueItems(relatedRows.flatMap((row) => [row.contractId, getContractByNumber(row.contractNumber)?.id]).filter(Boolean));
+    return (relatedIds.length ? relatedIds : scopedContractIds).map(getContract).filter(Boolean);
+  }
   const ids = activeCollateral?.contractIds?.length ? activeCollateral.contractIds : [application?.contractId, task?.contractId].filter(Boolean);
   return uniqueItems(ids).map(getContract).filter(Boolean);
 }
 
 function getTaskActiveContract(task, activeCollateral) {
-  return getTaskActiveContracts(task, activeCollateral)[0] || getContract(task?.contractId);
+  const application = getTaskApplication(task);
+  const hasExplicitScope = hasExplicitTaskDealScope(task, application);
+  return getTaskActiveContracts(task, activeCollateral)[0] || (hasExplicitScope ? null : getContract(task?.contractId));
+}
+
+function isApplicationDealRelatedToCollaterals(row, collaterals = []) {
+  const collateralIds = new Set((collaterals || []).map((item) => item?.id).filter(Boolean));
+  if (!collateralIds.size) return true;
+  if ((row?.collateralIds || []).some((id) => collateralIds.has(id))) return true;
+  if (normalizeApplicationPledgeContractLinks(row?.pledgeContractLinks)
+    .some((link) => link.collateralIds.some((id) => collateralIds.has(id)))) return true;
+  const contractId = row?.contractId || getContractByNumber(row?.contractNumber)?.id;
+  return Boolean(contractId && (collaterals || []).some((collateral) => (collateral?.contractIds || []).includes(contractId)));
 }
 
 function getTaskContractClientNames(task, collaterals = getTaskCollaterals(task)) {
@@ -3503,8 +3704,9 @@ function renderApplicationTasksLink(number) {
 }
 
 function renderTaskRegistryContractCell(task, contracts) {
-  const rows = contracts?.length ? contracts : [getContract(task?.contractId)].filter(Boolean);
-  return renderContractNumberList(rows, task?.contractNumber);
+  const hasExplicitScope = hasExplicitTaskDealScope(task);
+  const rows = contracts?.length ? contracts : hasExplicitScope ? [] : [getContract(task?.contractId)].filter(Boolean);
+  return renderContractNumberList(rows, hasExplicitScope ? "" : task?.contractNumber);
 }
 
 function renderContractNumberList(contracts = [], fallback = "") {
@@ -3614,8 +3816,12 @@ function isInspectionTaskType(type) {
   return normalized.includes("осмотр") && !isMobileInspectionTaskType(type);
 }
 
+function isInspectionWorkTaskType(type) {
+  return isInspectionTaskType(type) || isMobileInspectionTaskType(type);
+}
+
 function isPhysicalInspectionVisitTask(task) {
-  return isInspectionTaskType(task?.type) && !isDocumentaryInspectionTask(task);
+  return isInspectionWorkTaskType(task?.type) && !isDocumentaryInspectionTask(task);
 }
 
 function isInspectionCardTaskType(type) {
@@ -4733,8 +4939,9 @@ function getTaskRegistryCollateralTypes(collaterals) {
 }
 
 function getTaskRegistryContractSearch(task, contracts) {
+  const hasExplicitScope = hasExplicitTaskDealScope(task);
   return [
-    task?.contractNumber,
+    hasExplicitScope ? "" : task?.contractNumber,
     ...contracts.map((contract) => contract?.number)
   ].filter(Boolean).join(" ");
 }
@@ -5921,6 +6128,9 @@ function getApplicationInitiatorSegmentOptions() {
 }
 
 function getApplicationContractSearchText(application) {
+  if (hasExplicitApplicationDealRows(application)) {
+    return getApplicationDealRows(application).map((row) => row.contractNumber || getContract(row.contractId)?.number || "").filter(Boolean).join(" ");
+  }
   return [
     application?.contractNumber,
     ...getApplicationDealRows(application).map((row) => row.contractNumber),
@@ -5961,7 +6171,9 @@ function getApplicationCardRoute(application) {
 }
 
 function renderRegistryRecordLink(route, label, className = "link registry-object-link") {
-  return `<a class="${escapeHtml(className)}" href="#${escapeHtml(route)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`;
+  const roleId = typeof getRole === "function" ? getRole()?.id : "";
+  const roleQuery = roleId ? `?role=${encodeURIComponent(roleId)}` : "";
+  return `<a class="${escapeHtml(className)}" href="${roleQuery}#${escapeHtml(route)}" target="_blank" rel="noopener noreferrer">${escapeHtml(label)}</a>`;
 }
 
 function renderApplicationRegistryNumberLink(application) {
@@ -6079,10 +6291,6 @@ function renderApplicationCreditProgramField(value = "", disabledAttr = "") {
   `;
 }
 
-function getApplicationVerifierOptions(value = "") {
-  return renderApplicationReferenceOptions(uniqueItems([...employees, value].filter(Boolean)), value);
-}
-
 function renderApplicationRegistryNumberCell(application) {
   return renderApplicationRegistryNumberLink(application);
 }
@@ -6144,11 +6352,6 @@ function renderApplicationLinkedTasksTable(application) {
   const tasks = getApplicationTasks(application);
   const canExcludeTasks = canVerifierWorkOnApplication(application)
     && getApplicationRegistryStatus(application.status) === "В работе";
-  const selectedTaskIds = state.applicationTaskExclusionSelection?.[application.id] || [];
-  const selectedOpenTaskIds = selectedTaskIds.filter((taskId) => {
-    const task = tasks.find((item) => item.id === taskId);
-    return task && !isTaskClosed(task);
-  });
   const columnCount = 10 + (canExcludeTasks ? 1 : 0);
   return `
     <section class="panel application-form-group application-form-group-linked-tasks application-linked-tasks-table-section">
@@ -6157,7 +6360,6 @@ function renderApplicationLinkedTasksTable(application) {
           <h2 class="shared-component-title">Связанные задачи</h2>
           <span class="panel-note">Задачи, созданные в рамках заявки.</span>
         </div>
-        ${canExcludeTasks ? `<button type="button" class="btn btn-secondary btn-small" data-action="open-exclude-application-tasks" data-application="${escapeHtml(application.id)}" ${selectedOpenTaskIds.length ? "" : "disabled"}>Исключить выбранные задачи${selectedOpenTaskIds.length ? ` (${selectedOpenTaskIds.length})` : ""}</button>` : ""}
       </div>
       ${tasks.length ? `
         <div class="application-linked-tasks-table-wrap">
@@ -6165,7 +6367,6 @@ function renderApplicationLinkedTasksTable(application) {
             <thead>
               <tr>
                 <th class="application-linked-conclusion-cell" aria-label="Экспертное заключение"></th>
-                ${canExcludeTasks ? "<th class=\"application-task-exclusion-cell\">Исключить</th>" : ""}
                 <th class="application-linked-number-cell">Номер задачи</th>
                 <th class="application-linked-type-cell">Тип</th>
                 <th class="application-linked-pledgor-cell">Залогодатель</th>
@@ -6175,16 +6376,17 @@ function renderApplicationLinkedTasksTable(application) {
                 <th class="application-linked-assignee-cell">Исполнитель</th>
                 <th class="application-linked-created-cell">Дата создания</th>
                 <th class="application-linked-due-cell">Срок</th>
+                ${canExcludeTasks ? "<th class=\"application-task-exclusion-cell\">Исключить из дальнейшей обработки</th>" : ""}
               </tr>
             </thead>
             <tbody>
               ${tasks.map((task) => {
                 const grouping = getTaskApplicationGroupingValues(task);
-                const canSelectForExclusion = canExcludeTasks && !isTaskClosed(task);
+                const isExcluded = Boolean(task.excludedFromFurtherProcessing || task.excludedFromApplication);
+                const canSelectForExclusion = canExcludeTasks && !isTaskClosed(task) && !isExcluded;
                 return `
-                <tr class="application-linked-task-row ${task.excludedFromApplication ? "is-excluded-row" : ""}">
+                <tr class="application-linked-task-row ${isExcluded ? "is-excluded-row" : ""}">
                   <td class="application-linked-conclusion-cell">${renderApplicationTaskConclusionToggle(task)}</td>
-                  ${canExcludeTasks ? `<td class="application-task-exclusion-cell"><input type="checkbox" data-application-task-exclusion-select data-application="${escapeHtml(application.id)}" data-task="${escapeHtml(task.id)}" aria-label="Исключить задачу ${escapeHtml(task.id)}" ${selectedOpenTaskIds.includes(task.id) ? "checked" : ""} ${canSelectForExclusion ? "" : "disabled"}></td>` : ""}
                   <td class="application-linked-number-cell">${renderApplicationLinkedTaskNumberCell(task)}</td>
                   <td class="application-linked-type-cell">${escapeHtml(getTaskDisplayType(task))}</td>
                   <td class="application-linked-pledgor-cell">${escapeHtml(grouping.pledgors)}</td>
@@ -6194,6 +6396,7 @@ function renderApplicationLinkedTasksTable(application) {
                   <td class="application-linked-assignee-cell">${escapeHtml(task.assignee || "-")}</td>
                   <td class="application-linked-created-cell">${escapeHtml(formatRegistryDateTime(getTaskCreatedDateTime(task)))}</td>
                   <td class="application-linked-due-cell">${escapeHtml(formatRegistryDateTime(task.dueDate))}</td>
+                  ${canExcludeTasks ? `<td class="application-task-exclusion-cell"><input type="checkbox" data-application-task-exclusion data-application="${escapeHtml(application.id)}" data-task="${escapeHtml(task.id)}" aria-label="Исключить из дальнейшей обработки" title="${isExcluded ? "Задача исключена из дальнейшей обработки" : isTaskClosed(task) ? "Завершенную задачу нельзя исключить" : "Исключить задачу из дальнейшей обработки"}" ${isExcluded ? "checked" : ""} ${canSelectForExclusion ? "" : "disabled"}></td>` : ""}
                 </tr>
                 ${typeof state !== "undefined" && state.applicationTaskConclusionsExpanded?.[task.id] ? `
                   <tr class="application-task-conclusion-row">
@@ -6264,7 +6467,6 @@ function renderApplicationFinalConclusionBlock(application) {
   const fileMarkup = conclusion.csvContent
     ? `<a class="task-conclusion-download" href="data:text/csv;charset=utf-8,${encodeURIComponent(conclusion.csvContent)}" download="${escapeHtml(conclusion.fileName || `Итоговое_заключение_${application.number}.csv`)}" aria-label="Скачать итоговое заключение" title="Скачать итоговое заключение"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"></path></svg></a><span class="application-final-conclusion-file-name">${escapeHtml(conclusion.fileName || "Итоговое заключение.csv")}</span>`
     : `<span class="muted">Файл еще не сформирован</span>`;
-  const rows = Array.isArray(conclusion.rows) ? conclusion.rows : [];
   return `
     <section class="panel application-form-group application-final-conclusion" aria-labelledby="applicationFinalConclusionTitle">
       <div class="panel-title"><h2 id="applicationFinalConclusionTitle" class="shared-component-title">Итоговое заключение</h2></div>
@@ -6273,14 +6475,6 @@ function renderApplicationFinalConclusionBlock(application) {
         <div class="application-final-conclusion-file"><span>Файл заключения</span><div>${fileMarkup}</div></div>
         ${canGenerate ? `<button type="button" class="btn btn-primary" data-action="generate-application-conclusion" data-application="${escapeHtml(application.id)}">Сформировать заключение</button>` : ""}
       </div>
-      ${rows.length ? `
-        <div class="application-final-conclusion-table-wrap">
-          <table class="application-final-conclusion-table">
-            <thead><tr><th>Номер задачи</th><th>Тип задачи</th><th>Дата заключения</th><th>Ответственный</th><th>Итог заключения</th><th>Комментарии</th><th>Выводы</th><th>Файл заключения задачи</th></tr></thead>
-            <tbody>${rows.map((row) => `<tr><td>${escapeHtml(row.taskNumber)}</td><td>${escapeHtml(row.taskType)}</td><td>${escapeHtml(row.date)}</td><td>${escapeHtml(row.responsible)}</td><td>${escapeHtml(row.outcome)}</td><td>${escapeHtml(row.comments)}</td><td>${escapeHtml(row.conclusions)}</td><td>${escapeHtml(row.attachmentName)}</td></tr>`).join("")}</tbody>
-          </table>
-        </div>
-      ` : `<div class="empty-state compact">Сводная таблица будет сформирована по заключениям связанных задач.</div>`}
     </section>
   `;
 }
@@ -7206,7 +7400,7 @@ function hasTaskEnteredWork(task) {
 }
 
 function getTaskSplitEligibleCollaterals(task) {
-  return getTaskCollaterals(task).filter((item) => !isTaskCollateralExcluded(task, item.id));
+  return getTaskCollaterals(task).filter((item) => !isTaskCollateralExcludedFromActiveWork(task, item.id));
 }
 
 function hasTaskApplicationRecord(task) {
@@ -7333,9 +7527,9 @@ function renderTaskCardTabs(task, collateral, collaterals, activeContracts) {
 }
 
 function renderTaskCardTabContent(activeTab, task, collateral, collaterals, activeContracts) {
-  if (activeTab === "contracts") return renderTaskCollateralContractsTab(collaterals);
+  if (activeTab === "contracts") return renderTaskCollateralContractsTab(collaterals, task);
   if (activeTab === "object") {
-    if (isInspectionTaskType(task.type)) return renderInspectionWorkArea(task, collaterals);
+    if (isInspectionWorkTaskType(task.type)) return renderInspectionWorkArea(task, collaterals);
     return `
       <section class="task-detail-main task-tab-object" data-task="${escapeHtml(task.id)}">
         ${renderTaskClientContractInfo(task, collateral, activeContracts, collaterals)}
@@ -7361,7 +7555,7 @@ function renderTaskCardTabContent(activeTab, task, collateral, collaterals, acti
   return `
     <section class="task-detail-main task-tab-main">
       ${renderTaskCollateralContext(task, collaterals, collateral)}
-      ${renderTaskMainInspectionContactsGroup(task, collateral)}
+      ${isInspectionWorkTaskType(task.type) ? "" : renderTaskMainInspectionContactsGroup(task, collateral)}
       ${renderTaskDocumentsPanel(task, collaterals, collateral)}
       ${renderTaskMainAdditionalBlocks(task, collateral, collaterals)}
     </section>
@@ -7390,6 +7584,34 @@ function getInspectionWorkbenchObjectState(task, collateral) {
     state: !result ? "missing" : negative ? "negative" : "has-result",
     stateLabel: !result ? "Результат не задан" : negative ? "Есть негатив" : result
   };
+}
+
+function getInspectionRequestState(task, collateralId) {
+  return task?.mobileInspectionRequests?.[collateralId] || null;
+}
+
+function getInspectionRequestStatusLabel(task, collateral) {
+  if (normalizeInspectionVisitMethod(getInspectionVisitMethod(task)) === "Мобильный оценщик (МО)") {
+    const request = getInspectionRequestState(task, collateral.id);
+    const labels = {
+      sent: "Ожидает результата",
+      "result-received": "Результат получен",
+      accepted: "Результат принят",
+      "rework-requested": "На доработке",
+      "send-error": "Ошибка отправки"
+    };
+    return labels[request?.status] || "Не отправлен";
+  }
+  return getInspectionWorkbenchObjectState(task, collateral).state === "missing" ? "Не начат" : "Результат заполнен";
+}
+
+function getInspectionRequestStatusTone(task, collateral) {
+  const request = getInspectionRequestState(task, collateral.id);
+  if (request?.status === "accepted") return "has-result";
+  if (request?.status === "result-received") return "has-result";
+  if (request?.status === "send-error") return "negative";
+  if (request?.status === "rework-requested") return "negative";
+  return "";
 }
 
 function filterInspectionWorkbenchCollaterals(task, collaterals, workspace = getInspectionWorkspaceState(task.id)) {
@@ -7450,6 +7672,7 @@ function renderInspectionWorkArea(task, collaterals = getTaskCollaterals(task)) 
   const negativeCount = active.filter((item) => getInspectionWorkbenchObjectState(task, item).state === "negative").length;
   return `
     <section class="task-detail-main task-tab-object inspection-workspace" data-inspection-workspace data-task="${escapeHtml(task.id)}">
+      ${renderInspectionTaskContactsPanel(task, active)}
       <section class="panel inspection-workbench-panel">
         <div class="panel-title inspection-workbench-heading">
           <div class="inspection-workbench-heading-main">
@@ -7482,16 +7705,17 @@ function renderInspectionWorkArea(task, collaterals = getTaskCollaterals(task)) 
           </label>
           <div class="inspection-workbench-selection">
             <button type="button" class="btn btn-primary btn-small" data-action="open-inspection-bulk-update" data-task="${escapeHtml(task.id)}" ${selectedIds.size ? "" : "disabled"}>Заполнить выбранные</button>
+            ${normalizeInspectionVisitMethod(getInspectionVisitMethod(task)) === "Мобильный оценщик (МО)" ? `<button type="button" class="btn btn-secondary btn-small" data-action="send-inspection-selected" data-task="${escapeHtml(task.id)}" ${selectedIds.size ? "" : "disabled"}>Отправить в Мобильный оценщик</button>` : ""}
           </div>
         </div>
         <div class="table-wrap compact-table inspection-workbench-table-wrap">
           <table class="inspection-workbench-table">
             <thead><tr>
               <th class="inspection-workbench-select-column"><input type="checkbox" aria-label="Выбрать все отображаемые объекты" data-inspection-work-select-visible data-task="${escapeHtml(task.id)}" ${visible.length && visible.every((item) => selectedIds.has(item.id)) ? "checked" : ""}></th>
-              <th>Объект залога</th><th>Адрес объекта</th><th>Адрес проведения осмотра</th><th>Дата и время посещения</th><th>Исполнитель выезда</th><th>Результат</th><th>Чек-лист</th><th>Фото</th><th>Договор залога</th>
+              <th>Объект залога</th><th>Адрес объекта</th><th>Адрес проведения осмотра</th><th>Дата и время посещения</th><th>Исполнитель выезда</th><th>Статус осмотра</th><th>Результат</th><th>Чек-лист</th><th>Фото</th><th>Договор залога</th>
             </tr></thead>
             <tbody>
-              ${visible.length ? visible.map((item) => renderInspectionWorkbenchObjectRows(task, item, { selectedIds, expandedIds })).join("") : `<tr><td colspan="10" class="inspection-workbench-empty">Объекты по заданным условиям не найдены.</td></tr>`}
+              ${visible.length ? visible.map((item) => renderInspectionWorkbenchObjectRows(task, item, { selectedIds, expandedIds })).join("") : `<tr><td colspan="11" class="inspection-workbench-empty">Объекты по заданным условиям не найдены.</td></tr>`}
             </tbody>
           </table>
         </div>
@@ -7510,7 +7734,7 @@ function renderInspectionWorkbenchObjectRows(task, collateral, { selectedIds, ex
   const name = getCollateralName(collateral) || collateral.description || collateral.type || "Объект залога";
   const details = expanded ? `
     <tr class="inspection-workbench-details-row" data-inspection-workbench-details data-collateral="${escapeHtml(id)}">
-      <td colspan="10">
+      <td colspan="11">
         <div class="inspection-workbench-object-details">
           ${renderInspectionTaskSelectedObjectBlock(task, collateral)}
         </div>
@@ -7527,7 +7751,8 @@ function renderInspectionWorkbenchObjectRows(task, collateral, { selectedIds, ex
       <td>${escapeHtml(collateral.address || "-")}</td>
       <td>${escapeHtml(actual.address || "-")}</td>
       <td>${escapeHtml(actual.dateTime ? formatRegistryDateTime(actual.dateTime) : "-")}</td>
-      <td>${escapeHtml(actual.executor || "-")}</td>
+      <td>${escapeHtml(actual.executor || getInspectionExecutorContact(task, collateral)?.name || "-")}</td>
+      <td><span class="inspection-workbench-result ${getInspectionRequestStatusTone(task, collateral)}">${escapeHtml(getInspectionRequestStatusLabel(task, collateral))}</span></td>
       <td><span class="inspection-workbench-result ${outcome.state}">${escapeHtml(outcome.stateLabel)}</span></td>
       <td>${escapeHtml(getInspectionChecklistProgress(task, collateral))}</td>
       <td>${escapeHtml(getInspectionPhotoProgress(task, collateral))}</td>
@@ -7538,9 +7763,12 @@ function renderInspectionWorkbenchObjectRows(task, collateral, { selectedIds, ex
 }
 
 function renderTaskMainInspectionContactsGroup(task, collateral) {
+  const preInspectionBlock = isInspectionTaskType(task?.type) || isMobileInspectionTaskType(task?.type)
+    ? ""
+    : renderTaskApplicationPreInspectionBlock(task);
   return `
     <section class="panel application-form-group application-form-group-inspection-contacts task-main-inspection-contacts-group">
-      ${renderTaskApplicationPreInspectionBlock(task)}
+      ${preInspectionBlock}
       ${renderTaskMainContactPersonsBlock(task, collateral)}
     </section>
   `;
@@ -8138,14 +8366,32 @@ function renderTaskMainInfo(task, collaterals = getTaskCollaterals(task)) {
 }
 
 function getTaskApplicationDealRows(task, application, taskContracts = [], taskCollaterals = []) {
-  const applicationRows = getApplicationDealRows(application);
+  const hasSnapshot = Array.isArray(task?.applicationDealsSnapshot);
+  const hasExplicitScope = hasSnapshot || hasExplicitApplicationDealRows(application);
+  const applicationRows = hasExplicitScope
+    ? getTaskApplicationDealScopeRows(task, application)
+    : getApplicationDealRows(application);
+  const taskCollateralIds = new Set([
+    ...(taskCollaterals || []).map((collateral) => collateral?.id),
+    ...(task?.collateralIds || []),
+    task?.collateralId
+  ].filter(Boolean));
+  if (hasExplicitScope) {
+    return applicationRows
+      .map((row) => {
+        const linksByAgreement = new Map();
+        normalizeApplicationPledgeContractLinks(row.pledgeContractLinks).forEach((link) => {
+          const collateralIds = link.collateralIds.filter((id) => taskCollateralIds.has(id));
+          if (!collateralIds.length) return;
+          const key = JSON.stringify([link.number.toLocaleLowerCase("ru-RU"), link.date]);
+          const existing = linksByAgreement.get(key);
+          if (existing) existing.collateralIds = uniqueItems([...existing.collateralIds, ...collateralIds]);
+          else linksByAgreement.set(key, { ...link, collateralIds });
+        });
+        return { ...row, pledgeContractLinks: [...linksByAgreement.values()] };
+      });
+  }
   if (applicationRows.length) {
-    const taskCollateralIds = new Set([
-      ...(taskCollaterals || []).map((collateral) => collateral?.id),
-      ...(task?.collateralIds || [])
-    ].filter(Boolean));
-    if (!taskCollateralIds.size) return applicationRows;
-
     return applicationRows.map((row) => {
       const taskLinksByAgreement = new Map();
       normalizeApplicationPledgeContractLinks(row.pledgeContractLinks).forEach((link) => {
@@ -8199,7 +8445,7 @@ function renderTaskApplicationDealsTable(rows, taskCollaterals = []) {
   return `
     <div class="table-wrap compact-table task-deals-table-wrap">
       <table class="task-deals-table">
-        <thead><tr>${APPLICATION_DEAL_COLUMNS.map((label) => `<th>${escapeHtml(label)}</th>`).join("")}</tr></thead>
+        <thead><tr>${APPLICATION_DEAL_COLUMNS.map((label) => `<th>${escapeHtml(label)}</th>`).join("")}<th>Связан с заявкой</th></tr></thead>
         <tbody>${rows.map((row) => {
           const amount = formatDealLimit(row.limit);
           return `
@@ -8209,12 +8455,18 @@ function renderTaskApplicationDealsTable(rows, taskCollaterals = []) {
               <td>${escapeHtml(formatDocumentDateCell(row.contractDate))}</td>
               <td>${escapeHtml(amount)}</td>
               <td>${escapeHtml(row.currency || "RUB")}</td>
+              <td class="task-deal-link-cell">${renderApplicationDealLinkIndicator(row, "task")}</td>
             </tr>
           `;
         }).join("")}</tbody>
       </table>
     </div>
   `;
+}
+
+function renderApplicationDealLinkIndicator(row, context = "task") {
+  const checked = row?.includedInApplication === true;
+  return `<input class="application-deal-include-checkbox ${context === "task" ? "is-readonly" : ""}" type="checkbox" aria-label="${checked ? "Связан с заявкой" : "Не связан с заявкой"}" title="${checked ? "Связан с заявкой" : "Не связан с заявкой"}" ${checked ? "checked" : ""} disabled>`;
 }
 
 function renderTaskApplicationContractsReadOnlyTable(rows = []) {
@@ -8226,7 +8478,7 @@ function renderTaskApplicationContractsReadOnlyTable(rows = []) {
       <h3 class="shared-component-title">Договоры и обеспечения</h3>
       <div class="application-deals-table-wrap task-deals-inline-table-wrap">
         <table class="application-deals-table task-deals-inline-table">
-          <thead><tr>${APPLICATION_DEAL_COLUMNS.map((label) => `<th>${escapeHtml(label)}</th>`).join("")}<th>Договоры залога</th></tr></thead>
+          <thead><tr>${APPLICATION_DEAL_COLUMNS.map((label) => `<th>${escapeHtml(label)}</th>`).join("")}<th>Договоры залога</th><th>Связан с заявкой</th></tr></thead>
           <tbody>${filledRows.length ? filledRows.map((row) => {
             const pledgeContracts = normalizeApplicationPledgeContractLinks(row.pledgeContractLinks)
               .map((link) => [link.number, link.date ? `от ${formatDocumentDateCell(link.date)}` : ""].filter(Boolean).join(" "))
@@ -8240,9 +8492,10 @@ function renderTaskApplicationContractsReadOnlyTable(rows = []) {
                 <td>${escapeHtml(formatDealLimit(row.limit))}</td>
                 <td>${escapeHtml(row.currency || "RUB")}</td>
                 <td>${escapeHtml(pledgeContracts)}</td>
+                <td class="task-deal-link-cell">${renderApplicationDealLinkIndicator(row, "task")}</td>
               </tr>
             `;
-          }).join("") : `<tr><td colspan="6"><div class="empty-state compact">Договоры по заявке не указаны.</div></td></tr>`}</tbody>
+          }).join("") : `<tr><td colspan="7"><div class="empty-state compact">Договоры по заявке не указаны.</div></td></tr>`}</tbody>
         </table>
       </div>
     </div>
@@ -8345,7 +8598,7 @@ const TASK_COLLATERAL_COLUMNS = [
   { key: "fairValue", label: "Справедливая стоимость", width: 118 }
 ];
 const TASK_COLLATERAL_OPTIONAL_COLUMNS = {
-  excluded: { key: "excluded", label: "Исключен", width: 68 },
+  excluded: { key: "excluded", label: "Исключить из дальнейшей обработки", width: 136 },
   remove: { key: "remove", label: "Действия", width: 48 }
 };
 
@@ -8381,11 +8634,11 @@ function renderTaskCollateralVisibleCells(columns, cells) {
 function renderTaskCollateralObjectsInfo(task, collaterals, activeCollateral, options = {}) {
   const selectable = options.selectable !== false;
   const hasCollaterals = collaterals.length > 0;
-  const availableCollaterals = collaterals.filter((item) => !isTaskCollateralExcluded(task, item.id));
-  const hasMultipleCollaterals = collaterals.length > 1;
-  const canMarkExcluded = hasMultipleCollaterals && canMarkTaskCollateralExcluded(task, selectable);
+  const availableCollaterals = collaterals.filter((item) => !isTaskCollateralExcludedFromActiveWork(task, item.id));
+  const canMarkExcluded = canMarkTaskCollateralExcluded(task, selectable)
+    || canSetApplicationCollateralExclusion(options.sourceApplication);
   const showApplicationExclusionColumn = Boolean(options.sourceApplication && !isDraftApplication(options.sourceApplication));
-  const showExclusionColumn = canMarkTaskCollateralExcluded(task, selectable) || showApplicationExclusionColumn;
+  const showExclusionColumn = canMarkExcluded || showApplicationExclusionColumn;
   const allowApplicationRemove = options.allowApplicationRemove === true;
   const tableColumns = getTaskCollateralVisibleColumns({ showExclusionColumn, allowApplicationRemove });
   const columnCount = tableColumns.length;
@@ -8653,9 +8906,10 @@ function renderTaskCollateralRow(task, item, activeCollateral, options = {}) {
   const showExclusionColumn = options.showExclusionColumn === true;
   const active = (selectable && item.id === activeCollateral?.id)
     || (options.rowSelectable === true && item.id === options.selectedCollateralId);
-  const excluded = options.sourceApplication && !isDraftApplication(options.sourceApplication)
+  const application = options.sourceApplication || getTaskApplication(task);
+  const excluded = options.sourceApplication
     ? isCollateralExcludedInApplicationTasks(options.sourceApplication, item.id)
-    : canMarkExcluded && isTaskCollateralExcluded(task, item.id);
+    : isTaskCollateralExcluded(task, item.id) || (!isTaskClosed(task) && isApplicationCollateralExcluded(application, item.id));
   const latest = getLatestCollateralEvaluation(item);
   const marketValue = latest.market || item.marketValue || 0;
   const pledgeValue = latest.pledge || item.pledgeValue || 0;
@@ -8700,8 +8954,8 @@ function renderTaskCollateralRow(task, item, activeCollateral, options = {}) {
     marketValue: cell("marketValue", escapeHtml(formatFullMoney(marketValue)), "task-collateral-money"),
     fairValue: cell("fairValue", escapeHtml(formatFullMoney(fairValue)), "task-collateral-money"),
     excluded: cell("excluded", `
-      <label class="task-collateral-excluded-control${canMarkExcluded ? "" : " is-disabled"}" title="${options.sourceApplication ? "Исключение отображается по связанным задачам; изменить его можно в карточке задачи" : canMarkExcluded ? "Исключить объект из рассмотрения по задаче" : "Единственный объект нельзя исключить из задачи"}">
-        <input type="checkbox" data-task-collateral-excluded data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(item.id)}" ${excluded ? "checked" : ""} ${canMarkExcluded ? "" : "disabled"}>
+      <label class="task-collateral-excluded-control${canMarkExcluded && !excluded ? "" : " is-disabled"}" title="${excluded ? "Объект исключен из дальнейшей обработки по заявке" : canMarkExcluded ? "Исключить объект из дальнейшей обработки" : "Изменить признак может пользователь, ведущий заявку или задачу"}">
+        <input type="checkbox" data-task-collateral-excluded data-task="${escapeHtml(task.id)}" data-application="${escapeHtml(application?.id || "")}" data-collateral="${escapeHtml(item.id)}" aria-label="Исключить из дальнейшей обработки" ${excluded ? "checked" : ""} ${canMarkExcluded && !excluded ? "" : "disabled"}>
       </label>
     `, "task-collateral-excluded-cell"),
     remove: cell("remove", `
@@ -8718,12 +8972,35 @@ function renderTaskCollateralRow(task, item, activeCollateral, options = {}) {
 }
 
 function isCollateralExcludedInApplicationTasks(application, collateralId) {
-  return (application?.excludedCollateralIds || []).includes(collateralId) || getApplicationTasks(application)
-    .some((task) => getTaskCollateralIds(task).includes(collateralId) && isTaskCollateralExcluded(task, collateralId));
+  return isApplicationCollateralExcluded(application, collateralId);
 }
 
 function canMarkTaskCollateralExcluded(task, selectable = true) {
-  return Boolean(selectable && task?.id && task.id !== "new-task-draft" && getTask(task.id));
+  const application = getTaskApplication(task);
+  return Boolean(selectable && task?.id && task.id !== "new-task-draft" && getTask(task.id)
+    && !isTaskClosed(task) && application && !isDraftApplication(application)
+    && getApplicationRegistryStatus(application.status) !== "Завершена" && getRole().id !== "initiator");
+}
+
+function canSetApplicationCollateralExclusion(application) {
+  return Boolean(application && !isDraftApplication(application)
+    && getApplicationRegistryStatus(application.status) !== "Завершена"
+    && getRole().id !== "initiator");
+}
+
+function getApplicationCollateralExclusionRecords(application) {
+  return Array.isArray(application?.collateralExclusionRecords) ? application.collateralExclusionRecords : [];
+}
+
+function isApplicationCollateralExcluded(application, collateralId) {
+  if (!application || !collateralId) return false;
+  return (application.excludedCollateralIds || []).includes(collateralId)
+    || getApplicationCollateralExclusionRecords(application).some((record) => record.collateralId === collateralId && record.status !== "Отменен");
+}
+
+function isTaskCollateralExcludedFromActiveWork(task, collateralId) {
+  if (isTaskCollateralExcluded(task, collateralId)) return true;
+  return Boolean(task && !isTaskClosed(task) && isApplicationCollateralExcluded(getTaskApplication(task), collateralId));
 }
 
 function getTaskExcludedCollateralIds(task) {
@@ -8737,37 +9014,78 @@ function isTaskCollateralExcluded(task, collateralId) {
   return getTaskExcludedCollateralIds(task).includes(collateralId);
 }
 
-function updateTaskCollateralExcluded(fieldEl) {
+function openApplicationCollateralExclusion(fieldEl) {
   const task = getTask(fieldEl.dataset.task);
+  const application = getApplication(fieldEl.dataset.application) || getTaskApplication(task);
   const collateralId = fieldEl.dataset.collateral;
-  if (!task || !collateralId) return;
-  if (getTaskCollaterals(task).length <= 1) {
-    fieldEl.checked = false;
+  if (!application || !collateralId || !canSetApplicationCollateralExclusion(application)
+    || !getApplicationCollaterals(application).some((item) => item.id === collateralId)
+    || (task && isTaskClosed(task)) || isApplicationCollateralExcluded(application, collateralId)) {
+    fieldEl.checked = Boolean(application && isApplicationCollateralExcluded(application, collateralId));
     return;
   }
-  const wasExcluded = isTaskCollateralExcluded(task, collateralId);
-  const ids = new Set(getTaskExcludedCollateralIds(task));
-  if (fieldEl.checked) ids.add(collateralId);
-  else ids.delete(collateralId);
-  task.excludedCollateralIds = [...ids];
-  if (task.listRevaluation) task.listRevaluation.excludedCollateralIds = [...ids];
-  if (wasExcluded !== fieldEl.checked) {
-    const collateral = getCollateral(collateralId);
-    addTaskHistoryEvent(task, {
-      action: "Исключение объекта залога из рассмотрения",
-      oldValue: wasExcluded ? "Исключен" : "Не исключен",
-      newValue: fieldEl.checked ? "Исключен" : "Не исключен",
-      comment: `${collateralId}${collateral ? ` · ${getCollateralObjectIdentifier(collateral)}` : ""}. ${fieldEl.checked ? "Объект исключен из задачи." : "Признак исключения снят."}`
+  state.modal = { type: "applicationCollateralExclusion", applicationId: application.id, taskId: task?.id || "", collateralId };
+}
+
+function submitApplicationCollateralExclusion() {
+  const modal = state.modal;
+  const application = getApplication(modal?.applicationId);
+  const collateral = getCollateral(modal?.collateralId);
+  const task = getTask(modal?.taskId);
+  const comment = document.getElementById("applicationCollateralExclusionComment")?.value.trim() || "";
+  if (!application || !collateral || !canSetApplicationCollateralExclusion(application)
+    || !getApplicationCollaterals(application).some((item) => item.id === collateral.id)
+    || (task && isTaskClosed(task)) || isApplicationCollateralExcluded(application, collateral.id)) {
+    state.modal = null;
+    addToast("Исключение не сохранено", "Статус заявки или объекта изменился. Обновите карточку и повторите действие.", "warn");
+    return;
+  }
+  if (!comment) {
+    addToast("Укажите комментарий", "Комментарий к исключению обязателен.", "warn");
+    document.getElementById("applicationCollateralExclusionComment")?.focus();
+    return;
+  }
+  const date = formatTaskHistoryDate();
+  const user = getRole().user;
+  const applicationNumber = application.number || application.id;
+  const detail = `${getCollateralObjectIdentifier(collateral) || collateral.id}. Комментарий: ${comment}`;
+  const persisted = persistApplicationMutation(() => {
+    application.excludedCollateralIds = uniqueItems([...(application.excludedCollateralIds || []), collateral.id]);
+    application.collateralExclusionRecords = [
+      ...getApplicationCollateralExclusionRecords(application),
+      { collateralId: collateral.id, status: "Исключен из дальнейшей обработки", comment, user, date }
+    ];
+    addApplicationHistoryEvent(application, {
+      date,
+      user,
+      action: "Исключение залога из дальнейшей обработки",
+      oldValue: "В дальнейшей обработке",
+      newValue: "Исключен из дальнейшей обработки",
+      comment: detail
     });
+    const activeTasks = getApplicationTasks(application).filter((item) => !isTaskClosed(item) && getTaskCollateralIds(item).includes(collateral.id));
+    activeTasks.forEach((activeTask) => {
+      activeTask.excludedCollateralIds = uniqueItems([...(activeTask.excludedCollateralIds || []), collateral.id]);
+      addTaskHistoryEvent(activeTask, {
+        date,
+        user,
+        action: "Объект исключен из дальнейшей обработки по заявке",
+        oldValue: "В активном составе задачи",
+        newValue: "Исключен из дальнейшей обработки",
+        comment: detail
+      }, { persist: false });
+    });
+  });
+  if (!persisted) {
+    addToast("Исключение не сохранено", "Не удалось записать изменения.", "warn");
+    return;
   }
-  if (fieldEl.checked) {
-    const currentActiveId = state.taskActiveCollateral[task.id] || task.collateralId;
-    if (currentActiveId === collateralId) {
-      const nextAvailable = getTaskCollaterals(task).find((item) => !isTaskCollateralExcluded(task, item.id));
-      state.taskActiveCollateral[task.id] = nextAvailable?.id || "";
-    }
+  if (task && state.taskActiveCollateral[task.id] === collateral.id) {
+    const next = getTaskCollaterals(task).find((item) => !isTaskCollateralExcludedFromActiveWork(task, item.id));
+    state.taskActiveCollateral[task.id] = next?.id || "";
   }
-  persistTaskState();
+  state.modal = null;
+  addToast("Залог исключен из дальнейшей обработки", getCollateralObjectIdentifier(collateral) || collateral.id, "ok");
 }
 
 function getTaskCollateralPledgeContractText(collateral) {
@@ -8865,8 +9183,30 @@ function renderInspectionTaskSelectedObjectBlock(task, collateral) {
   return `
     <section class="task-specific-form inspection-task-form task-selected-object-form">
       ${isPhysicalInspectionVisitTask(task) ? renderInspectionActualParametersPanel(task, getTaskCollaterals(task), { scope: "object", collateral }) : ""}
+      ${renderMobileAssessorObjectActions(task, collateral)}
       ${specificBlocks}
     </section>
+  `;
+}
+
+function renderMobileAssessorObjectActions(task, collateral) {
+  if (!collateral || normalizeInspectionVisitMethod(getInspectionVisitMethod(task)) !== "Мобильный оценщик (МО)" || !isPhysicalInspectionVisitTask(task)) return "";
+  const request = getInspectionRequestState(task, collateral.id);
+  const status = request?.status || "not-sent";
+  let buttons = "";
+  if (status === "not-sent" || status === "send-error") {
+    buttons = `<button type="button" class="btn btn-primary btn-small" data-action="send-mobile-inspection-object" data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(collateral.id)}">Отправить в Мобильный оценщик</button>`;
+  } else if (status === "result-received") {
+    buttons = `
+      <button type="button" class="btn btn-primary btn-small" data-action="accept-mobile-inspection-result" data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(collateral.id)}">Принять результат</button>
+      <button type="button" class="btn btn-secondary btn-small" data-action="open-mobile-inspection-rework" data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(collateral.id)}">Отправить на доработку</button>
+    `;
+  }
+  return `
+    <div class="inspection-mobile-actions" aria-live="polite">
+      <span class="inspection-mobile-actions-status">${escapeHtml(request?.error || getInspectionRequestStatusLabel(task, collateral))}</span>
+      ${buttons}
+    </div>
   `;
 }
 
@@ -9090,77 +9430,181 @@ function launchTaskFieldInspection(taskId) {
     addToast("Запуск недоступен", "Выберите способ «Мобильный оценщик».", "warn");
     return;
   }
-  const collaterals = getTaskCollaterals(task).filter((item) => !isTaskCollateralExcluded(task, item.id));
-  if (!collaterals.length) {
-    addToast("Нет объектов для осмотра", "В задаче нет объектов, доступных для выезда.", "warn");
-    return;
-  }
-  addTaskHistoryEvent(task, {
-    action: "Запуск выездного осмотра",
-    comment: `Сформирован выездной осмотр для ${collaterals.length} объектов.`
-  });
-  collaterals.forEach((collateral) => launchFieldInspection(taskId, collateral.id, { silent: true, recordHistory: false }));
-  addTaskHistoryEvent(task, {
-    action: "Получен результат выездного осмотра",
-    status: task.status,
-    comment: `Получены результаты выездного осмотра по ${collaterals.length} объектам.`
-  });
-  addToast("Выездной осмотр запущен", `Задание сформировано для ${collaterals.length} объектов.`, "ok");
-  persistTaskState();
+  sendInspectionRequests(taskId, getTaskCollaterals(task).map((item) => item.id));
 }
 
 function launchFieldInspection(taskId, collateralId, { silent = false, recordHistory = true } = {}) {
   const task = getTask(taskId);
-  const collateral = getCollateral(collateralId || task?.collateralId);
-  if (!task || !collateral) return;
+  if (!task || !collateralId) return;
   const method = normalizeInspectionVisitMethod(getInspectionVisitMethod(task));
-  if (method !== "Мобильный оценщик (МО)" || isTaskCollateralExcluded(task, collateral.id)) {
+  if (method !== "Мобильный оценщик (МО)") {
     if (!silent) addToast("Запуск недоступен", "Выберите способ «Мобильный оценщик».", "warn");
     return;
   }
+  const result = sendInspectionRequests(taskId, [collateralId], { recordHistory });
+  if (!silent && result.sent) addToast("Запрос отправлен", "Ожидается результат по выбранному объекту.", "ok");
+}
 
-  const plan = getInspectionPlan(task, collateral, true);
-  if (recordHistory) {
-    addTaskHistoryEvent(task, {
-      action: "Запуск выездного осмотра",
-      comment: `${collateral.id}: способ проведения — ${method}.`
-    });
+function sendInspectionRequests(taskId, collateralIds, { recordHistory = true } = {}) {
+  const task = getTask(taskId);
+  if (!task || normalizeInspectionVisitMethod(getInspectionVisitMethod(task)) !== "Мобильный оценщик (МО)") {
+    return { sent: 0, failed: 0, skipped: 0 };
   }
-  const result = buildFieldInspectionResult(task, collateral, method, plan);
+  const activeById = new Map(getInspectionActiveCollaterals(task, getTaskCollaterals(task)).map((item) => [item.id, item]));
+  const selected = uniqueItems(collateralIds).map((id) => activeById.get(id)).filter(Boolean);
+  const counts = { sent: 0, failed: 0, skipped: 0 };
+  let missingExecutorCount = 0;
+  for (const collateral of selected) {
+    const current = task.mobileInspectionRequests?.[collateral.id];
+    if (current && current.status !== "send-error") {
+      counts.skipped += 1;
+      continue;
+    }
+    const contact = getInspectionExecutorContact(task, collateral);
+    if (contact?.unavailable || contact?.source === "employee" || !contact?.name?.trim() || !contact?.phone?.trim()) {
+      counts.failed += 1;
+      missingExecutorCount += 1;
+      continue;
+    }
+    task.mobileInspectionRequests = task.mobileInspectionRequests || {};
+    const requestId = getFieldInspectionRequestId(task, collateral);
+    task.mobileInspectionRequests[collateral.id] = {
+      status: "sent",
+      requestId,
+      sentAt: formatTaskHistoryDate(),
+      sentBy: getRole().user,
+      executorContactId: contact.selectionKey || contact.taskContactId || contact.id || contact.contactKey || ""
+    };
+    counts.sent += 1;
+    if (recordHistory) addTaskHistoryEvent(task, {
+      action: "Отправка в Мобильный оценщик",
+      comment: `${getCollateralObjectIdentifier(collateral) || collateral.id}; запрос ${requestId}; исполнитель ${contact.name}.`
+    }, { persist: false });
+    setTimeout(() => receiveMockMobileInspectionResult(task.id, collateral.id), 1200);
+  }
+  if (counts.sent) persistTaskState();
+  if (counts.sent) render();
+  const missingExecutorHint = missingExecutorCount
+    ? " Назначьте исполнителя для этих объектов: выберите применимый контакт клиента либо введите ФИО и телефон вручную."
+    : "";
+  if (counts.sent) addToast("Запросы отправлены", `Отправлено: ${counts.sent}; не отправлено из-за данных: ${counts.failed}; пропущено: ${counts.skipped}.${missingExecutorHint}`, counts.failed ? "warn" : "ok");
+  else if (counts.failed) addToast("Не удалось отправить", `Для Мобильного оценщика выберите применимый контакт клиента либо введите ФИО и телефон вручную. Не отправлено: ${counts.failed}.`, "warn");
+  else if (counts.skipped) addToast("Нет новых запросов", `Уже отправленные объекты пропущены: ${counts.skipped}.`, "info");
+  return counts;
+}
+
+function receiveMockMobileInspectionResult(taskId, collateralId) {
+  const task = getTask(taskId);
+  const collateral = getCollateral(collateralId);
+  const request = task?.mobileInspectionRequests?.[collateralId];
+  if (!task || !collateral || request?.status !== "sent") return false;
+  const result = buildFieldInspectionResult(task, collateral, "Мобильный оценщик (МО)", getInspectionPlan(task, collateral, true));
   task.fieldInspectionResults = task.fieldInspectionResults || {};
-  task.fieldInspectionResults[collateral.id] = result;
-  ensureInspectionActualOverrideModel(task, getTaskCollaterals(task));
-  task.inspectionActual = task.inspectionActual || {};
-  const actual = getInspectionActualParameters(task, getTaskCollaterals(task));
-  for (const field of ["dateTime", "address", "method", "executor"]) {
-    if (!task.inspectionActualOverrides[field]) task.inspectionActual[field] = actual[field];
-  }
-  task.inspectionActualSource = "automatic";
+  task.fieldInspectionResults[collateralId] = result;
+  task.inspectionActualByCollateral = task.inspectionActualByCollateral || {};
+  task.inspectionActualByCollateral[collateralId] = {
+    ...(task.inspectionActualByCollateral[collateralId] || {}),
+    enabled: true,
+    ...(result.completedAt ? { dateTime: formatInspectionDateTimeInput(result.completedAt) } : {}),
+    ...(result.address ? { address: result.address } : {}),
+    ...(result.executor ? { executor: result.executor } : {}),
+    ...(result.executorPhone ? { executorPhone: result.executorPhone } : {}),
+    ...(result.actFile ? { actFile: result.actFile } : {}),
+    ...(result.technicalPlanFile ? { technicalPlanFile: result.technicalPlanFile } : {})
+  };
+  request.status = "result-received";
+  request.receivedAt = formatTaskHistoryDate();
+  request.error = "";
   fillFieldInspectionPhotos(task, collateral, result);
   upsertFieldInspectionActDocument(task, collateral, result);
-  if (recordHistory) {
-    addTaskHistoryEvent(task, {
-      action: "Получен результат выездного осмотра",
-      status: task.status,
-      comment: `${collateral.id}: акт ${result.actFile}, фото ${result.photoCount}/${result.photoCount}.`
-    });
-  }
-  if (!silent) addToast("Выездной осмотр завершен", `${collateral.id}: акт и фотофиксация получены.`, "ok");
+  addTaskHistoryEvent(task, {
+    action: "Получен результат из Мобильного оценщика",
+    comment: `${getCollateralObjectIdentifier(collateral) || collateral.id}; акт и фото сохранены по объекту.`
+  }, { persist: false });
   persistTaskState();
+  render();
+  return true;
+}
+
+function acceptMobileInspectionResult(taskId, collateralId) {
+  const task = getTask(taskId);
+  const collateral = getCollateral(collateralId);
+  const request = task?.mobileInspectionRequests?.[collateralId];
+  if (!task || !collateral || request?.status !== "result-received") return false;
+  request.status = "accepted";
+  request.acceptedAt = formatTaskHistoryDate();
+  request.acceptedBy = getRole().user;
+  addTaskHistoryEvent(task, {
+    action: "Результат Мобильного оценщика принят",
+    comment: `${getCollateralObjectIdentifier(collateral) || collateral.id}; принято пользователем ${request.acceptedBy}.`
+  }, { persist: false });
+  persistTaskState();
+  addToast("Результат принят", getCollateralObjectIdentifier(collateral) || collateral.id, "ok");
+  render();
+  return true;
+}
+
+function openMobileInspectionRework(taskId, collateralId) {
+  const request = getTask(taskId)?.mobileInspectionRequests?.[collateralId];
+  if (request?.status === "result-received") state.modal = { type: "mobileInspectionRework", taskId, collateralId };
+}
+
+function renderMobileInspectionReworkModal() {
+  const task = getTask(state.modal.taskId);
+  const collateral = getCollateral(state.modal.collateralId);
+  if (!task || !collateral) return "";
+  return `
+    <div class="modal-backdrop">
+      <section class="modal compact-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="mobileInspectionReworkTitle">
+        <div class="modal-head"><h2 id="mobileInspectionReworkTitle">Отправить результат на доработку</h2><button type="button" class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <label>Объект залога<input value="${escapeHtml(`${getCollateralObjectIdentifier(collateral) || collateral.id} · ${getCollateralName(collateral)}`)}" readonly></label>
+        <label>Комментарий *<textarea id="mobileInspectionReworkComment" required maxlength="1000" placeholder="Укажите, что необходимо исправить"></textarea></label>
+        <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Отменить</button><button type="button" class="btn btn-primary" data-action="submit-mobile-inspection-rework" data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(collateral.id)}">Отправить на доработку</button></div>
+      </section>
+    </div>
+  `;
+}
+
+function submitMobileInspectionRework(taskId, collateralId) {
+  const task = getTask(taskId);
+  const collateral = getCollateral(collateralId);
+  const request = task?.mobileInspectionRequests?.[collateralId];
+  const comment = document.getElementById("mobileInspectionReworkComment")?.value.trim() || "";
+  if (!task || !collateral || request?.status !== "result-received") return false;
+  if (!comment) {
+    addToast("Укажите комментарий", "Комментарий к возврату результата обязателен.", "warn");
+    document.getElementById("mobileInspectionReworkComment")?.focus();
+    return false;
+  }
+  request.status = "rework-requested";
+  request.reworkComment = comment;
+  request.reworkRequestedAt = formatTaskHistoryDate();
+  request.reworkRequestedBy = getRole().user;
+  addTaskHistoryEvent(task, {
+    action: "Результат Мобильного оценщика отправлен на доработку",
+    comment: `${getCollateralObjectIdentifier(collateral) || collateral.id}: ${comment}`
+  }, { persist: false });
+  persistTaskState();
+  state.modal = null;
+  addToast("Результат отправлен на доработку", getCollateralObjectIdentifier(collateral) || collateral.id, "ok");
+  render();
+  return true;
 }
 
 function buildFieldInspectionResult(task, collateral, method, plan = getInspectionPlan(task, collateral, true)) {
   const completedAt = formatTaskHistoryDate();
   const angles = getCollateralPhotoAngles(collateral);
+  const executorContact = typeof getInspectionExecutorContact === "function" ? getInspectionExecutorContact(task, collateral) : null;
   return {
     method,
     status: "Получен",
     requestId: getFieldInspectionRequestId(task, collateral),
     requestedAt: completedAt,
     completedAt,
-    executor: plan.executor || getFieldInspectionExecutor(method, collateral),
+    executor: executorContact?.name || "",
+    executorPhone: executorContact?.phone || "",
     geolocation: getFieldInspectionGeolocation(collateral),
-    address: plan.address || collateral?.address || collateral?.region || "-",
+    address: plan.address || collateral?.address || collateral?.region || "",
     actFile: `Акт выездного осмотра ${collateral.id}.pdf`,
     technicalPlanFile: isRealEstateCollateralType(collateral?.type) ? `Технический план ${collateral.id}.pdf` : "",
     resolution: "Объект осмотрен, идентификаторы и состояние зафиксированы, критичные расхождения не выявлены.",
@@ -9197,7 +9641,10 @@ function fillFieldInspectionPhotos(task, collateral, result) {
     task.photoShots[collateralId][angle] = {
       name: `${angle} - выездной осмотр.jpg`,
       date: result.completedAt,
-      source: result.method
+      source: result.method,
+      verified: false,
+      verifiedAt: "",
+      verifiedBy: ""
     };
   });
 }
@@ -9251,6 +9698,68 @@ function renderInspectionContactsBlock(task, collateral) {
     bindingLabel: "Применяется к",
     showCallDate: true,
     renderRow: (contact) => renderInspectionContactRow(task, collateralId, contact, collaterals)
+  });
+}
+
+function getInspectionTaskContactRows(task, collaterals = getTaskCollaterals(task)) {
+  const application = getTaskApplication(task);
+  const taskOverrides = task?.inspectionApplicationContactOverrides || {};
+  const applicationRows = new Map();
+  const taskRows = new Map();
+  for (const collateral of collaterals) {
+    for (const contact of getInspectionApplicableApplicationContacts(task, collateral)) {
+      if (!applicationRows.has(contact.contactKey)) {
+        applicationRows.set(contact.contactKey, { ...contact, source: "application" });
+      }
+    }
+    for (const contact of getAdditionalInspectionContactRows(task, collateral)) {
+      const key = contact.taskContactId || `${collateral.id}:${contact.index}`;
+      if (!taskRows.has(key)) taskRows.set(key, { ...contact, source: "task" });
+    }
+  }
+  return [
+    ...[...applicationRows.values()].map((contact) => {
+      const saved = taskOverrides[contact.contactKey] || {};
+      return {
+        ...contact,
+        executorComment: saved.executorComment ?? getApplicationContactExecutorCommentSummary(contact, application, [task]),
+        callDate: saved.callDate ?? contact.callDate
+      };
+    }),
+    ...taskRows.values()
+  ];
+}
+
+function renderInspectionTaskContactsPanel(task, collaterals = getTaskCollaterals(task)) {
+  const contextCollateralId = collaterals[0]?.id || task.collateralId || "";
+  const contacts = getInspectionTaskContactRows(task, collaterals);
+  return renderContactPersonsBlock({
+    contacts,
+    panelClass: "task-form-panel inspection-contacts-panel inspection-workbench-contacts",
+    tableClass: "inspection-contacts-table-wrap",
+    addButton: contextCollateralId
+      ? `<button type="button" class="btn btn-secondary btn-small" data-action="add-inspection-contact-row" data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(contextCollateralId)}">Добавить строку</button>`
+      : "",
+    phoneLabel: "Телефон контактного лица",
+    showCollateralBinding: true,
+    bindingLabel: "Применяется к",
+    showCallDate: true,
+    renderRow: (contact) => {
+      if (contact.source === "task") return renderInspectionContactRow(task, contextCollateralId, contact, collaterals);
+      const contactAttrs = `data-task="${escapeHtml(task.id)}" data-contact-key="${escapeHtml(contact.contactKey)}" data-contact-scope="task-application"`;
+      return `
+        <tr>
+          <td>${escapeHtml(contact.role || "-")}</td>
+          <td>${escapeHtml(contact.name || "-")}</td>
+          <td>${escapeHtml(contact.phone || "-")}</td>
+          <td>${escapeHtml(getTaskContactApplicabilityLabel(contact, task, collaterals))}</td>
+          <td>${escapeHtml(contact.initiatorComment || contact.comment || "-")}</td>
+          <td><textarea data-inspection-contact-field="executorComment" ${contactAttrs} aria-label="Комментарий исполнителя" placeholder="Комментарий исполнителя">${escapeHtml(contact.executorComment || "")}</textarea></td>
+          <td><input class="contact-person-call-date-input" value="${escapeHtml(formatContactCallDateValue(contact.callDate || ""))}" placeholder="ДД.ММ.ГГГГ ЧЧ:ММ:СС" data-inspection-contact-field="callDate" ${contactAttrs} aria-label="Дата звонка контактному лицу"></td>
+          <td></td>
+        </tr>
+      `;
+    }
   });
 }
 
@@ -9315,7 +9824,7 @@ function renderContactPersonsBlock({ contacts, panelClass = "", tableClass = "in
       <div class="table-wrap compact-table contact-persons-table-wrap ${tableClass}">
         <table>
           ${colgroup}
-          <thead><tr><th>Роль</th><th>ФИО / наименование</th><th>${escapeHtml(phoneLabel)}</th>${bindingHead}<th>Комментарий инициатора</th><th>Комментарий исполнителя</th>${callDateHead}<th></th></tr></thead>
+          <thead><tr><th>Роль</th><th>ФИО</th><th>${escapeHtml(phoneLabel)}</th>${bindingHead}<th>Комментарий инициатора</th><th>Комментарий исполнителя</th>${callDateHead}<th></th></tr></thead>
           <tbody>${contacts.map(renderRow).join("")}</tbody>
         </table>
       </div>
@@ -9327,9 +9836,10 @@ function renderContactPersonEditableCells(contact, fieldDatasetName, attrs, extr
   const fieldAttr = (field) => `data-${fieldDatasetName}="${field}"`;
   const initiatorComment = contact.initiatorComment ?? contact.comment ?? "";
   const executorComment = contact.executorComment || "";
+  const roleField = `<input value="${escapeHtml(contact.role)}" placeholder="Роль" required ${fieldAttr("role")} ${attrs} aria-label="Роль контактного лица">`;
   return `
-    <td><input value="${escapeHtml(contact.role)}" placeholder="Роль" required ${fieldAttr("role")} ${attrs} aria-label="Роль контактного лица"></td>
-    <td><input value="${escapeHtml(contact.name)}" placeholder="ФИО физического лица или наименование организации" required ${fieldAttr("name")} ${attrs} aria-label="ФИО или наименование контактного лица"></td>
+    <td>${roleField}</td>
+    <td><input value="${escapeHtml(contact.name)}" placeholder="ФИО контактного лица" required ${fieldAttr("name")} ${attrs} aria-label="ФИО контактного лица"></td>
     <td><input value="${escapeHtml(contact.phone)}" placeholder="+7 ___ ___-__-__" required ${fieldAttr("phone")} ${attrs} aria-label="Телефон контактного лица"></td>
     ${extraCells}
     <td><textarea ${fieldAttr("initiatorComment")} ${attrs} ${initiatorCommentReadOnly ? "readonly" : ""} aria-label="Комментарий инициатора" placeholder="Комментарий инициатора">${escapeHtml(initiatorComment)}</textarea></td>
@@ -9443,10 +9953,6 @@ function buildApplicationFallbackContactRows(collaterals = []) {
     const binding = primaryCollateral
       ? { applyScope: "collateral", applyValue: primaryCollateral.id }
       : { applyScope: "application", applyValue: "" };
-    const contactRoles = uniqueItems(groupCollaterals.map(getMainInspectionContactRole).filter(Boolean));
-    const accessRole = contactRoles.length === 1
-      ? (contactRoles[0] === "Представитель залогодателя" ? "Контакт на объекте" : contactRoles[0])
-      : "Ответственный за доступ к объектам";
     return [
       {
         id: `fallback-pledgor-${groupIndex + 1}`,
@@ -9460,7 +9966,7 @@ function buildApplicationFallbackContactRows(collaterals = []) {
       {
         id: `fallback-access-${groupIndex + 1}`,
         ...binding,
-        role: accessRole,
+        role: "Контакт на объекте",
         name: getSupplierContactName(primaryCollateral),
         phone: getAlternateContactPhone(primaryCollateral, 1),
         comment: "Подтверждает местонахождение объекта и сопровождает осмотр.",
@@ -9523,6 +10029,11 @@ function getApplicationContactExecutorCommentSummary(contact, application, relat
   if (existing) entries.push(existing);
   const contactKey = getInspectionContactKey(contact, contact?.index || 0);
   relatedTasks.forEach((task) => {
+    const taskOverride = task?.inspectionApplicationContactOverrides?.[contactKey]?.executorComment;
+    if (String(taskOverride || "").trim()) {
+      entries.push(`Задача ${task.number || task.id}: ${String(taskOverride).trim()}`);
+      return;
+    }
     const savedBinding = task?.inspectionContactBindings?.[contactKey];
     const effectiveBinding = savedBinding
       ? parseApplicationContactBinding(savedBinding)
@@ -9734,7 +10245,7 @@ function getSupplierContactName(collateral) {
   if (collateral?.type === "Товары в обороте") return "Роман Кузнецов";
   if (collateral?.type === "Скот") return "Павел Коваленко";
   if (collateral?.type === "Оборудование") return "Дмитрий Волков";
-  return "Ответственный на объекте";
+  return "Александр Иванов";
 }
 
 function getAlternateContactPhone(collateral, offset = 1) {
@@ -9757,6 +10268,118 @@ function getInspectionContactRows(task, collateral) {
     ...baseRows.map((contact, index) => applyInspectionContactResult(contact, task, collateralId, index)),
     ...getAdditionalInspectionContactRows(task, collateral)
   ];
+}
+
+const INSPECTION_EXECUTOR_MANUAL_VALUE = "__manual__";
+
+function getInspectionExecutorContactSelectionKey(contact, index = 0) {
+  if (contact?.taskContactId) return `task:${contact.taskContactId}`;
+  if (contact?.contactKey) return `contact:${contact.contactKey}`;
+  return `contact:${getInspectionContactKey(contact, index)}`;
+}
+
+function getInspectionExecutorContactOptions(task, collateral) {
+  if (!task || !collateral) return [];
+  const seen = new Set();
+  return getInspectionTaskContactRows(task, [collateral])
+    .map((contact, index) => ({
+      ...contact,
+      selectionKey: getInspectionExecutorContactSelectionKey(contact, index),
+      assignmentMode: "contact"
+    }))
+    .filter((contact) => {
+      if (!String(contact.name || "").trim() || seen.has(contact.selectionKey)) return false;
+      seen.add(contact.selectionKey);
+      return true;
+    });
+}
+
+function isMobileAssessorInspectionTask(task) {
+  return normalizeInspectionVisitMethod(getInspectionVisitMethod(task)) === "Мобильный оценщик (МО)";
+}
+
+function getInspectionExecutorEmployeeOptions() {
+  return employeeDirectory
+    .filter((employee) => String(employee?.name || "").trim())
+    .map((employee) => ({
+      ...employee,
+      selectionKey: `employee:${employee.name}`,
+      source: "employee",
+      assignmentMode: "employee"
+    }));
+}
+
+function getInspectionExecutorOptions(task, collateral) {
+  return isMobileAssessorInspectionTask(task)
+    ? getInspectionExecutorContactOptions(task, collateral)
+    : getInspectionExecutorEmployeeOptions();
+}
+
+function getInspectionCommonExecutorOptions(task, collaterals) {
+  const objects = (collaterals || []).filter(Boolean);
+  if (!objects.length) return [];
+  if (!isMobileAssessorInspectionTask(task)) return getInspectionExecutorEmployeeOptions();
+  const contactLists = objects.map((collateral) => getInspectionExecutorContactOptions(task, collateral));
+  const firstByKey = new Map(contactLists[0].map((contact) => [contact.selectionKey, contact]));
+  return [...firstByKey.values()].filter((first) => contactLists.slice(1).every((list) => {
+    const match = list.find((contact) => contact.selectionKey === first.selectionKey);
+    return match && match.name === first.name && match.phone === first.phone;
+  }));
+}
+
+function getInspectionExecutorContact(task, collateral) {
+  if (!task || !collateral) return null;
+  const saved = task.inspectionExecutorAssignments?.[collateral.id];
+  if (saved?.mode === "none") return null;
+  if (saved?.mode === "manual") {
+    return {
+      ...saved,
+      role: "Исполнитель выезда",
+      source: "manual",
+      selectionKey: INSPECTION_EXECUTOR_MANUAL_VALUE
+    };
+  }
+  if (saved?.mode === "employee") {
+    const employeeName = saved.employeeName || saved.name || "";
+    const employeeKey = saved.employeeKey || `employee:${employeeName}`;
+    const current = !isMobileAssessorInspectionTask(task)
+      ? getInspectionExecutorEmployeeOptions().find((employee) => employee.selectionKey === employeeKey)
+      : null;
+    return current
+      ? { ...saved, ...current, name: current.name, role: current.role, phone: current.phone, source: "employee", selectionKey: employeeKey }
+      : { ...saved, name: employeeName, role: saved.role || "Сотрудник банка", unavailable: true, source: "employee", selectionKey: employeeKey };
+  }
+  const contacts = getInspectionExecutorContactOptions(task, collateral);
+  if (saved?.mode === "contact" && saved.contactKey) {
+    const current = isMobileAssessorInspectionTask(task)
+      ? contacts.find((contact) => contact.selectionKey === saved.contactKey)
+      : null;
+    return current ? { ...current, source: "contact", assignmentMode: "contact" } : {
+      ...saved,
+      name: saved.name || "",
+      phone: saved.phone || "",
+      unavailable: true,
+      source: "contact",
+      assignmentMode: "contact",
+      selectionKey: saved.contactKey
+    };
+  }
+  if (!isMobileAssessorInspectionTask(task)) return null;
+  const legacyContactCandidates = contacts.filter((contact) => String(contact.role || "").trim() === "Контакт на объекте"
+    && String(contact.name || "").trim());
+  return legacyContactCandidates.length === 1
+    ? { ...legacyContactCandidates[0], source: "contact", assignmentMode: "contact" }
+    : null;
+}
+
+function getInspectionExecutorSelectionValue(task, collateral) {
+  const saved = task?.inspectionExecutorAssignments?.[collateral?.id];
+  if (saved?.mode === "none") return "";
+  if (saved?.mode === "manual") return INSPECTION_EXECUTOR_MANUAL_VALUE;
+  if (saved?.mode === "employee") return saved.employeeKey || `employee:${saved.employeeName || saved.name || ""}`;
+  if (saved?.mode === "contact") return saved.contactKey || "";
+  const fallback = getInspectionExecutorContact(task, collateral);
+  return fallback && fallback.source !== "manual" ? fallback.selectionKey || "" : "";
 }
 
 function getInspectionApplicableApplicationContacts(task, collateral) {
@@ -9794,7 +10417,9 @@ function getInspectionContactResultStore(task, collateralId) {
 
 function applyInspectionContactResult(contact, task, collateralId, index = 0) {
   const contactKey = getInspectionContactKey(contact, index);
-  const saved = task?.inspectionContactResults?.[collateralId]?.[contactKey] || {};
+  const taskOverride = task?.inspectionApplicationContactOverrides?.[contactKey] || {};
+  const objectOverride = task?.inspectionContactResults?.[collateralId]?.[contactKey] || {};
+  const saved = { ...taskOverride, ...objectOverride };
   const initiatorComment = contact.initiatorComment ?? contact.comment ?? "";
   const executorComment = saved.executorComment ?? saved.comment ?? contact.executorComment ?? "";
   return {
@@ -9811,7 +10436,6 @@ function applyInspectionContactResult(contact, task, collateralId, index = 0) {
 }
 
 function getDefaultInspectionContactRows(collateral) {
-  const objectContactRole = getMainInspectionContactRole(collateral);
   return [
     {
       role: "Представитель залогодателя",
@@ -9820,7 +10444,7 @@ function getDefaultInspectionContactRows(collateral) {
       comment: "Согласует дату, доступ к объекту и комплект документов."
     },
     {
-      role: objectContactRole === "Представитель залогодателя" ? "Контакт на объекте" : objectContactRole,
+      role: "Контакт на объекте",
       name: getSupplierContactName(collateral),
       phone: getAlternateContactPhone(collateral, 1),
       comment: "Подтверждает местонахождение объекта и сопровождает осмотр."
@@ -10179,12 +10803,14 @@ function updateTaskInspectionFactor(fieldEl) {
 function renderInspectionChecklistBlock(task, collateral, result) {
   const groups = result.groups;
   const hasItems = (groups || []).some((group) => (group.items || []).length);
+  const checklistKey = `${task.id}::${collateral?.id || ""}`;
+  const expanded = typeof state !== "undefined" && Boolean(state.inspectionChecklistExpanded?.[checklistKey]);
   return `
-    <section class="panel task-form-panel inspection-checklist-panel">
-      <div class="panel-title">
+    <details class="panel task-form-panel inspection-checklist-panel" data-inspection-checklist-details data-checklist-key="${escapeHtml(checklistKey)}" ${expanded ? "open" : ""}>
+      <summary class="panel-title inspection-checklist-summary">
         <div><h2>Чек-лист осмотра</h2></div>
         <div class="status-stack">${badge(collateral?.type || "Тип не указан", "info")}</div>
-      </div>
+      </summary>
       ${hasItems ? `<div class="inspection-checklist-grid">
         ${groups.map((group) => `
           <article class="inspection-checklist-group">
@@ -10210,7 +10836,7 @@ function renderInspectionChecklistBlock(task, collateral, result) {
           </article>
         `).join("")}
       </div>` : `<div class="empty-state compact inspection-checklist-empty">Для выбранного вида залога чек-лист осмотра не предусмотрен</div>`}
-    </section>
+    </details>
   `;
 }
 
@@ -10762,6 +11388,7 @@ function renderTaskFormGrid(fields, className = "task-form-grid") {
 }
 
 function renderTaskField(field) {
+  if (field.type === "custom") return field.html || "";
   const value = field.value ?? "";
   const classes = ["task-field", field.wide ? "wide" : "", field.full ? "full-span" : ""].filter(Boolean).join(" ");
   const extraAttrs = field.attrs ? ` ${field.attrs}` : "";
@@ -10915,6 +11542,7 @@ function renderPledgeOperationBlock(task, collateral) {
   const collaterals = getTaskCollaterals(task);
   const taskContracts = getTaskContracts(task, collaterals);
   const contract = getTaskActiveContract(task, collateral);
+  const hasExplicitScope = hasExplicitTaskDealScope(task);
   const commonContract = taskContracts.length === 1 ? taskContracts[0] : contract;
   const registrationScenario = getTaskRegistrationScenario(task);
   const registrationStatus = task?.registrationStatuses?.[collateral?.id] || collateral?.encumbrances?.[0]?.status || "Готовится регистрация";
@@ -10931,7 +11559,7 @@ function renderPledgeOperationBlock(task, collateral) {
         ${renderTaskFormGrid([
           { label: "Объект залога", value: collateral?.description || "Объект залога", wide: true },
           { label: "Вид залога", value: collateral?.type || "Вид залога" },
-          { label: "Общий договор по задаче", value: commonContract?.number || task.contractNumber || task.contractId || "Договор не указан" },
+          { label: "Общий договор по задаче", value: commonContract?.number || (hasExplicitScope ? "Договор не указан" : task.contractNumber || task.contractId) || "Договор не указан" },
           { label: "Количество объектов", value: collaterals.length ? String(collaterals.length) : "1" },
           { label: "Клиент по договору", value: commonContract?.clientName || contract?.clientName || "Клиент по договору" },
           { label: "Залогодатель", value: collateral?.clientName || "Залогодатель" },
@@ -11957,7 +12585,7 @@ function renderTaskExpertConclusion(task, collaterals = getTaskCollaterals(task)
   const canGenerate = canGenerateTaskExpertConclusion(task, template, collaterals);
   const expertAttachment = getTaskExpertAttachment(task);
   const expertAttrs = (field) => `data-task-expert="${field}" data-task="${escapeHtml(task.id)}"`;
-  const inspectionTask = isInspectionTaskType(task.type);
+  const inspectionTask = isInspectionWorkTaskType(task.type);
   const inspectionActAttachment = inspectionTask ? getTaskExpertAttachment(task, "inspectionAct") : null;
   const expertOutcome = task.expertOutcome || (inspectionTask ? "" : getTaskExpertConclusionOutcome(defaults.result));
   const conclusionDate = task.expertDocumentDate || expertAttachment?.documentDate || expertAttachment?.date || "";
@@ -11994,21 +12622,85 @@ function renderInspectionActualParametersPanel(task, collaterals = getTaskCollat
   const actual = objectScope
     ? getInspectionActualParametersForCollateral(task, collateral, common)
     : common;
-  const readonly = scope === "collateral" && !individual;
   const attrs = (field) => `data-inspection-actual-field="${field}" data-inspection-actual-scope="${scope}" data-task="${escapeHtml(task.id)}"${collateralId ? ` data-collateral="${escapeHtml(collateralId)}"` : ""}`;
+  const actualFields = [
+    { label: "Дата и время посещения", value: actual.dateTime, type: "datetime-local", readonly: true, attrs: attrs("dateTime") },
+    { label: "Адрес проведения осмотра", value: actual.address, readonly: true, attrs: attrs("address") }
+  ];
+  if (objectScope) {
+    actualFields.push(...renderInspectionExecutorAssignmentFields(task, collateral, { options: getInspectionExecutorOptions(task, collateral) }));
+  } else {
+    actualFields.push(
+      { label: "Исполнитель выезда", value: actual.executor, readonly: true, attrs: attrs("executor") },
+      { label: "Телефон исполнителя", value: actual.executorPhone, readonly: true, attrs: attrs("executorPhone") }
+    );
+  }
   return `
     <section class="panel task-form-panel inspection-actual-parameters-panel ${objectScope ? "is-object-scope" : "is-task-scope"}">
       <div class="panel-title">
         <div><h2>Фактические параметры осмотра</h2></div>
         ${scope === "collateral" ? `<label class="inspection-individual-toggle"><input type="checkbox" data-inspection-actual-individual-toggle data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(collateralId)}" ${individual ? "checked" : ""}><span>Задать индивидуальные параметры</span></label>` : ""}
       </div>
-      ${renderTaskFormGrid([
-        { label: "Дата и время посещения", value: actual.dateTime, type: "datetime-local", readonly, attrs: attrs("dateTime") },
-        { label: "Адрес проведения осмотра", value: actual.address, readonly, attrs: attrs("address") },
-        { label: "Исполнитель выезда", value: actual.executor, readonly, attrs: attrs("executor") }
-      ], "task-form-grid compact inspection-actual-parameters-grid")}
+      ${renderTaskFormGrid(actualFields, "task-form-grid compact inspection-actual-parameters-grid")}
     </section>
   `;
+}
+
+function renderInspectionExecutorAssignmentFields(task, collateral, { options = [], bulk = false } = {}) {
+  const collateralId = collateral?.id || "";
+  const current = bulk ? null : getInspectionExecutorContact(task, collateral);
+  const selected = bulk ? "" : getInspectionExecutorSelectionValue(task, collateral);
+  const manual = selected === INSPECTION_EXECUTOR_MANUAL_VALUE;
+  const saved = task?.inspectionExecutorAssignments?.[collateralId] || {};
+  const mobile = isMobileAssessorInspectionTask(task);
+  const sourceLabel = mobile ? "контакт клиента" : "сотрудника банка";
+  const bulkAttrs = bulk ? `data-inspection-bulk-field="executorSource" data-task="${escapeHtml(task.id)}"` : "";
+  const objectAttrs = !bulk
+    ? `data-inspection-executor-assignment-field="source" data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(collateralId)}"`
+    : "";
+  const selectedMode = manual ? "manual" : selected ? current?.source || saved.mode || "none" : "none";
+  const optionMarkup = options.map((option) => `
+    <option value="${escapeHtml(option.selectionKey)}" data-assignment-mode="${escapeHtml(option.assignmentMode || (mobile ? "contact" : "employee"))}" data-name="${escapeHtml(option.name || "")}" data-phone="${escapeHtml(option.phone || "")}" ${option.selectionKey === selected ? "selected" : ""}>
+      ${escapeHtml([option.name, option.role || (option.source === "employee" ? "Сотрудник банка" : "")].filter(Boolean).join(" · "))}
+    </option>`).join("");
+  const orphanOption = !bulk && selected && selected !== INSPECTION_EXECUTOR_MANUAL_VALUE
+    && !options.some((option) => option.selectionKey === selected)
+    ? `<option value="${escapeHtml(selected)}" selected disabled>${escapeHtml([current?.name, current?.role || (current?.source === "employee" ? "Сотрудник банка" : current?.source === "contact" ? "" : "Сохраненное назначение")].filter(Boolean).join(" · "))} · назначение недоступно для выбранного способа</option>`
+    : "";
+  const sourceValue = bulk ? "" : selected;
+  const renderMode = bulk ? "none" : selectedMode;
+  const currentPhone = manual ? current?.phone || saved.phone || "" : current?.phone || saved.phone || "";
+  const phoneEditable = manual;
+  const phoneAttrs = bulk
+    ? `data-inspection-bulk-field="executorPhone" data-task="${escapeHtml(task.id)}"`
+    : `data-inspection-executor-assignment-field="phone" data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(collateralId)}"`;
+  return [
+    {
+      type: "custom",
+      label: "Исполнитель выезда",
+      html: `
+        <div class="inspection-executor-assignment-row mode-${escapeHtml(renderMode)}" data-inspection-executor-assignment-row>
+          <label class="task-field inspection-executor-field">
+            <span class="task-field-label">Исполнитель выезда</span>
+            <select ${bulkAttrs || objectAttrs} data-inspection-executor-mode="${escapeHtml(selectedMode)}" data-inspection-executor-selection="${escapeHtml(sourceValue)}" aria-label="Исполнитель выезда">
+              <option value="" ${sourceValue === "" ? "selected" : ""}>Выберите ${sourceLabel}</option>
+              ${optionMarkup}${orphanOption}
+              <option value="${INSPECTION_EXECUTOR_MANUAL_VALUE}" data-assignment-mode="manual" ${sourceValue === INSPECTION_EXECUTOR_MANUAL_VALUE ? "selected" : ""}>Ввести вручную</option>
+            </select>
+          </label>
+          <label class="task-field inspection-executor-name-field" ${manual ? "" : "hidden"}>
+            <span class="task-field-label">ФИО исполнителя</span>
+            <input class="inspection-executor-manual-name" type="text" value="${escapeHtml(bulk ? "" : (manual ? current?.name : "") || saved.name || "")}" placeholder="ФИО исполнителя" ${bulk
+              ? `data-inspection-bulk-field="executorName" data-task="${escapeHtml(task.id)}"`
+              : `data-inspection-executor-assignment-field="name" data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(collateralId)}"`}>
+          </label>
+          <label class="task-field inspection-executor-phone-field" ${sourceValue ? "" : "hidden"}>
+            <span class="task-field-label">Телефон исполнителя</span>
+            <input type="tel" value="${escapeHtml(bulk ? "" : currentPhone)}" placeholder="Телефон исполнителя" ${phoneEditable ? "" : "readonly"} ${phoneAttrs}>
+          </label>
+        </div>`
+    }
+  ];
 }
 
 function ensureInspectionActualIndividualModel(task, collaterals = getTaskCollaterals(task)) {
@@ -12054,7 +12746,8 @@ function ensureInspectionObjectDataModel(task, collaterals = getTaskCollaterals(
     const actualValues = {
       dateTime: choose("dateTime", formatInspectionDateTimeInput(visit.completedAt), common.dateTime, plan.dateTime),
       address: choose("address", visit.address, common.address, plan.address || collateral.address),
-      executor: choose("executor", visit.executor, common.executor, plan.executor)
+      executor: choose("executor", visit.executor, common.executor, plan.executor),
+      executorPhone: choose("executorPhone", visit.executorPhone, common.executorPhone, "")
     };
     for (const field of ["actFile", "technicalPlanFile"]) {
       const value = choose(field, visit[field], common[field], "");
@@ -12081,10 +12774,12 @@ function hasIndividualInspectionParameters(task, collateral) {
 function getInspectionActualParametersForCollateral(task, collateral, common = getInspectionActualParameters(task)) {
   const saved = task?.inspectionActualByCollateral?.[collateral?.id] || {};
   const visit = getFieldInspectionResult(task, collateral) || {};
+  const executorContact = getInspectionExecutorContact(task, collateral);
   return {
     dateTime: saved.dateTime ?? common.dateTime ?? "",
     address: saved.address ?? common.address ?? "",
-    executor: saved.executor ?? common.executor ?? "",
+    executor: executorContact?.name || "",
+    executorPhone: executorContact?.phone || "",
     actFile: saved.actFile ?? visit.actFile ?? common.actFile ?? "",
     technicalPlanFile: saved.technicalPlanFile ?? visit.technicalPlanFile ?? common.technicalPlanFile ?? ""
   };
@@ -12102,7 +12797,8 @@ function getInspectionActualParameters(task, collaterals = getTaskCollaterals(ta
     { key: "dateTime", label: "Дата и время посещения", get: (visit) => formatInspectionDateTimeInput(visit.completedAt) },
     { key: "address", label: "Адрес проведения осмотра", get: (visit) => String(visit.address || "").trim() },
     { key: "method", label: "Способ проведения осмотра", get: (visit) => String(visit.method || "").trim() },
-    { key: "executor", label: "Фактический исполнитель выезда", get: (visit) => String(visit.executor || "").trim() }
+    { key: "executor", label: "Фактический исполнитель выезда", get: (visit) => String(visit.executor || "").trim() },
+    { key: "executorPhone", label: "Телефон исполнителя", get: (visit) => String(visit.executorPhone || "").trim() }
   ];
   const overrides = task?.inspectionActualOverrides || {};
   const legacyFirstVisit = visitEntries[0]?.visit;
@@ -12159,7 +12855,7 @@ function ensureInspectionActualOverrideModel(task, collaterals = getTaskCollater
     method: String(firstVisit.method || "").trim(),
     executor: String(firstVisit.executor || "").trim()
   } : {};
-  for (const field of ["dateTime", "address", "method", "executor"]) {
+  for (const field of ["dateTime", "address", "method", "executor", "executorPhone"]) {
     if (Object.prototype.hasOwnProperty.call(actual, field)
       && (task.inspectionActualSource === "manual" || actual[field] !== firstValues[field])) {
       task.inspectionActualOverrides[field] = true;
@@ -12174,6 +12870,102 @@ function formatInspectionDateTimeInput(value) {
   if (!text) return "";
   const match = text.match(/^(\d{4}-\d{2}-\d{2})[ T](\d{2}:\d{2})/);
   return match ? `${match[1]}T${match[2]}` : "";
+}
+
+function syncInspectionExecutorAssignmentControls(sourceField) {
+  const form = sourceField.closest(".inspection-actual-parameters-grid");
+  const optionMode = sourceField.selectedOptions?.[0]?.dataset.assignmentMode || "none";
+  const mode = sourceField.value === INSPECTION_EXECUTOR_MANUAL_VALUE ? "manual" : optionMode;
+  const previousMode = sourceField.dataset.inspectionExecutorMode || "none";
+  const previousSelection = sourceField.dataset.inspectionExecutorSelection || "";
+  const sourceChanged = sourceField.value !== previousSelection;
+  const assignmentRow = sourceField.closest("[data-inspection-executor-assignment-row]");
+  const nameField = form?.querySelector('[data-inspection-executor-assignment-field="name"], [data-inspection-bulk-field="executorName"]');
+  const phoneField = form?.querySelector('[data-inspection-executor-assignment-field="phone"], [data-inspection-bulk-field="executorPhone"]');
+  if (assignmentRow?.classList) {
+    assignmentRow.classList.remove("mode-none", "mode-manual", "mode-contact", "mode-employee");
+    assignmentRow.classList.add(`mode-${mode}`);
+  }
+  if (mode === "manual" && previousMode !== "manual") {
+    if (nameField) nameField.value = "";
+    if (phoneField) phoneField.value = "";
+  }
+  if (mode === "employee" && sourceChanged && phoneField) {
+    phoneField.value = sourceField.selectedOptions?.[0]?.dataset.phone || "";
+  }
+  if (nameField) nameField.hidden = mode !== "manual";
+  if (phoneField) {
+    phoneField.readOnly = mode !== "manual";
+    if (mode === "contact") phoneField.value = sourceField.selectedOptions?.[0]?.dataset.phone || "";
+    if (mode === "none") phoneField.value = "";
+    const phoneLabel = phoneField.closest?.(".inspection-executor-phone-field");
+    if (phoneLabel) phoneLabel.hidden = mode === "none";
+  }
+  sourceField.dataset.inspectionExecutorMode = mode;
+  sourceField.dataset.inspectionExecutorSelection = sourceField.value;
+}
+
+function updateInspectionExecutorAssignmentField(fieldEl) {
+  const scope = fieldEl.dataset.inspectionBulkField ? "bulk" : "object";
+  if (scope === "bulk") {
+    if (fieldEl.dataset.inspectionBulkField === "executorSource") syncInspectionExecutorAssignmentControls(fieldEl);
+    return true;
+  }
+  const task = getTask(fieldEl.dataset.task);
+  const collateralId = fieldEl.dataset.collateral || "";
+  const field = fieldEl.dataset.inspectionExecutorAssignmentField;
+  if (!task || !collateralId || isTaskCollateralExcluded(task, collateralId)) return false;
+  const beforeHad = Object.prototype.hasOwnProperty.call(task, "inspectionExecutorAssignments");
+  const before = clone(task.inspectionExecutorAssignments || {});
+  task.inspectionExecutorAssignments = task.inspectionExecutorAssignments || {};
+  const saved = task.inspectionExecutorAssignments[collateralId] || {};
+  if (field === "source") {
+    if (!fieldEl.value) {
+      task.inspectionExecutorAssignments[collateralId] = { mode: "none" };
+    } else if (fieldEl.value === INSPECTION_EXECUTOR_MANUAL_VALUE) {
+      task.inspectionExecutorAssignments[collateralId] = saved.mode === "manual"
+        ? saved
+        : { mode: "manual", name: "", phone: "" };
+    } else {
+      const selected = getInspectionExecutorOptions(task, getCollateral(collateralId))
+        .find((contact) => contact.selectionKey === fieldEl.value);
+      if (!selected) return false;
+      task.inspectionExecutorAssignments[collateralId] = selected.source === "employee"
+        ? {
+          mode: "employee",
+          employeeKey: selected.selectionKey,
+          employeeName: selected.name,
+          employeeLogin: selected.login,
+          role: selected.role,
+          name: selected.name,
+          phone: selected.phone || ""
+        }
+        : {
+          mode: "contact",
+          contactKey: selected.selectionKey,
+          name: selected.name,
+          phone: selected.phone || ""
+        };
+    }
+  } else if (["name", "phone"].includes(field)) {
+    if (field === "phone" && saved.mode !== "manual") return false;
+    const assignment = saved.mode === "employee"
+      ? { ...saved }
+      : saved.mode === "manual"
+        ? { ...saved }
+        : { mode: "manual", name: "", phone: "" };
+    if (assignment.mode === "employee") return false;
+    assignment[field] = fieldEl.value;
+    task.inspectionExecutorAssignments[collateralId] = assignment;
+  } else {
+    return false;
+  }
+  if (persistTaskState()) return true;
+  if (beforeHad) task.inspectionExecutorAssignments = before;
+  else delete task.inspectionExecutorAssignments;
+  if (field !== "source") fieldEl.value = saved[field] || "";
+  addToast("Изменение не сохранено", "Назначение исполнителя не изменено. Проверьте доступность хранилища.", "warn");
+  return false;
 }
 
 function updateInspectionActualField(fieldEl) {
@@ -12571,7 +13363,7 @@ function renderTaskExpertAttachmentRow(task, attachment, { category = "expertCon
 
 function getTaskExpertDefaults(task, collaterals = getTaskCollaterals(task)) {
   const scope = getTaskExpertCollateralScopeText(collaterals);
-  if (isInspectionTaskType(task.type)) {
+  if (isInspectionWorkTaskType(task.type)) {
     const outcome = getInspectionTaskExpertConclusionOutcome(task, collaterals);
     const summary = getInspectionOverallResultSummary(task, collaterals);
     return {
@@ -12647,7 +13439,7 @@ function canGenerateTaskExpertConclusion(task, template = null, collaterals = ge
   if (!task || isReportingTaskType(task.type) || isPledgeOperationTaskType(task.type) || isDefectInspectionTaskType(task.type)) return false;
   if (isDocumentaryInspectionTask(task)) return false;
   if (isHeterogeneousExpertConclusionScope(task, collaterals)) return false;
-  if (isInspectionTaskType(task.type)) {
+  if (isInspectionWorkTaskType(task.type)) {
     const resultIssues = getInspectionResultCompletionIssues(task);
     if (resultIssues.missingResults.length || resultIssues.missingExceptions.length) return false;
     if (isPhysicalInspectionVisitTask(task) && getInspectionChecklistMissingComments(task).length) return false;
@@ -12760,18 +13552,26 @@ function getGeneratedExpertConclusionText(task, collaterals = getTaskCollaterals
 function buildTaskExpertConclusionContent(task, collateral, collaterals, template, generatedAt) {
   const taskCollaterals = collaterals.length ? collaterals : [collateral].filter(Boolean);
   const taskContracts = getTaskContracts(task, taskCollaterals);
-  const contract = taskContracts[0] || getContract(task.contractId);
   const application = getTaskApplication(task);
+  const hasExplicitScope = hasExplicitTaskDealScope(task, application);
+  const contract = taskContracts[0] || (hasExplicitScope ? null : getContract(task.contractId));
   const contractText = taskContracts.length > 1
     ? taskContracts.map((item) => item.number).join(", ")
-    : contract?.number || task.contractNumber || task.contractId || "-";
-  const clientName = summarizeNames(taskContracts.map((item) => item.clientName)) || task.dealClientName || application?.clientName || application?.participantName || "-";
-  const clientInn = uniqueItems([...(taskContracts.map((item) => item.inn)), task.dealClientInn, application?.participantInn, task.participantInn].filter(Boolean)).join(", ") || "-";
-  const product = normalizeApplicationDealProduct(task.dealProduct || application?.product, contract?.product) || "-";
-  const dealCurrency = task.dealCurrency || application?.currency || contract?.currency || "RUB";
-  const dealLimit = parseNumericInput(task.dealLimit ?? application?.limit ?? contract?.limit ?? 0);
+    : contract?.number || (hasExplicitScope ? "-" : task.contractNumber || task.contractId || "-");
+  const clientName = summarizeNames(taskContracts.map((item) => item.clientName))
+    || (hasExplicitScope ? application?.clientName || application?.participantName : task.dealClientName || application?.clientName || application?.participantName)
+    || "-";
+  const clientInn = uniqueItems([
+    ...taskContracts.map((item) => item.inn),
+    hasExplicitScope ? "" : task.dealClientInn,
+    application?.participantInn,
+    task.participantInn
+  ].filter(Boolean)).join(", ") || "-";
+  const product = normalizeApplicationDealProduct(hasExplicitScope ? contract?.product : task.dealProduct || application?.product, contract?.product) || "-";
+  const dealCurrency = hasExplicitScope ? contract?.currency || "RUB" : task.dealCurrency || application?.currency || contract?.currency || "RUB";
+  const dealLimit = parseNumericInput(hasExplicitScope ? contract?.limit ?? 0 : task.dealLimit ?? application?.limit ?? contract?.limit ?? 0);
   const defaults = getTaskExpertDefaults(task, taskCollaterals);
-  const expertOutcome = isInspectionTaskType(task.type)
+  const expertOutcome = isInspectionWorkTaskType(task.type)
     ? String(task.expertOutcome || "").trim()
     : task.expertOutcome || getTaskExpertConclusionOutcome(defaults.result);
   const negativeReason = expertOutcome === "Отрицательное" ? String(task.negativeConclusionReason || "").trim() : "";
@@ -13091,11 +13891,12 @@ function buildListRevaluationPrintContent(task, collaterals) {
 function buildPledgeOperationPrintContent(task, collateral, contract) {
   const checks = getCollateralObjectCheckRows(task, collateral, "registration");
   const insurance = collateral?.insurance || {};
+  const hasExplicitScope = hasExplicitTaskDealScope(task);
   return [
     ...printSection("Регистрационные данные", [
       printField("Объект залога", collateral?.description || "-"),
       printField("Вид залога", collateral?.type || "-"),
-      printField("Договор Банка", contract?.number || task.contractId || "-"),
+      printField("Договор Банка", contract?.number || (hasExplicitScope ? "-" : task.contractId || "-")),
       printField("Клиент по договору", contract?.clientName || "-"),
       printField("Залогодатель", collateral?.clientName || "-"),
       printField("ИНН залогодателя", collateral?.clientId || "-"),
@@ -13242,6 +14043,41 @@ function renderTaskHistory(task) {
 function formatLatestTaskHistoryEvent(item) {
   if (!item) return "Последних действий нет";
   return ["Последнее", formatRegistryDateTime(item.date), item.action, item.user].filter(Boolean).join(" · ");
+}
+
+function getApplicationHistoryEvents(application) {
+  return (Array.isArray(application?.history) ? application.history : [])
+    .filter(Boolean)
+    .map(normalizeTaskHistoryEvent);
+}
+
+function renderApplicationHistory(application) {
+  const rows = getApplicationHistoryEvents(application);
+  return `
+    <section class="panel table-panel task-history-panel application-history-panel">
+      <div class="panel-title">
+        <h2>История изменений</h2>
+      </div>
+      ${rows.length ? `
+        <div class="table-wrap compact-table task-history-table-wrap">
+          <table class="task-history-table">
+            <thead>
+              <tr>
+                <th>Дата</th>
+                <th>Действие</th>
+                <th>Пользователь</th>
+                <th>Статус</th>
+                <th>Было</th>
+                <th>Стало</th>
+                <th>Комментарий</th>
+              </tr>
+            </thead>
+            <tbody>${rows.map(renderTaskHistoryTableRow).join("")}</tbody>
+          </table>
+        </div>
+      ` : `<div class="empty-state compact">Записей пока нет.</div>`}
+    </section>
+  `;
 }
 
 function renderTaskHistoryEvent(item) {
@@ -13465,6 +14301,23 @@ function getTaskPhotoValue(task, collateralId, angle) {
   return task.photoShots?.[collateralId]?.[angle] || state.mobile.employeePhotos[`${task.id}::${collateralId}::${angle}`];
 }
 
+function updateInspectionPhotoVerification(fieldEl) {
+  const task = getTask(fieldEl.dataset.task);
+  const collateralId = fieldEl.dataset.collateral;
+  const angle = fieldEl.dataset.angle;
+  const photo = task && getTaskPhotoValue(task, collateralId, angle);
+  if (!task || !collateralId || !angle || !photo) return;
+  task.photoShots = task.photoShots || {};
+  task.photoShots[collateralId] = task.photoShots[collateralId] || {};
+  task.photoShots[collateralId][angle] = {
+    ...photo,
+    verified: fieldEl.checked,
+    verifiedAt: fieldEl.checked ? formatTaskHistoryDate() : "",
+    verifiedBy: fieldEl.checked ? getRole().user : ""
+  };
+  persistTaskState();
+}
+
 function getMobilePhotoValue(taskId, collateralId, angle) {
   return state.mobile.employeePhotos[`${taskId}::${collateralId}::${angle}`];
 }
@@ -13491,11 +14344,12 @@ function renderCollateralPhotoShots(task, collateral) {
     <div class="panel collateral-photo-panel">
       <div class="panel-title"><div><h2>Фотофиксация объекта залога</h2></div>${badge(`${angles.length} ракурсов`, "info")}</div>
       <table class="collateral-photo-table">
-        <thead><tr><th>Ракурс</th><th>Файл</th><th>Статус</th><th>Комментарий</th><th></th></tr></thead>
+        <thead><tr><th>Проверено</th><th>Ракурс</th><th>Файл</th><th>Статус</th><th>Комментарий</th><th></th></tr></thead>
         <tbody>${angles.map((angle) => {
           const photo = getTaskPhotoValue(task, collateral.id, angle);
           return `
             <tr>
+              <td><input type="checkbox" aria-label="Проверено: ${escapeHtml(angle)}" data-inspection-photo-checked data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(collateral.id)}" data-angle="${escapeHtml(angle)}" ${photo?.verified ? "checked" : ""} ${photo ? "" : "disabled"}></td>
               <td>${escapeHtml(angle)}</td>
               <td>${escapeHtml(photo?.name || "-")}</td>
               <td>${badge(photo ? "Приложено" : "Не приложено", photo ? "ok" : "warn")}</td>
@@ -14514,6 +15368,10 @@ function getListRevaluationControlSummary(rows, settings = {}) {
 }
 
 function getListRevaluationPrimaryContract(collateral, fallbackTask = null) {
+  if (fallbackTask && hasExplicitTaskDealScope(fallbackTask)) {
+    const contracts = getTaskContracts(fallbackTask, [collateral]);
+    return contracts.find((contract) => (collateral?.contractIds || []).includes(contract.id)) || contracts[0] || null;
+  }
   return getContract(collateral?.contractIds?.[0] || fallbackTask?.contractId);
 }
 
@@ -14534,9 +15392,10 @@ function getListRevaluationCoverageTone(label) {
 function getListRevaluationContractImpacts(task, rows) {
   const selectedRows = rows.filter((row) => row.selected);
   const byContract = new Map();
+  const hasExplicitScope = hasExplicitTaskDealScope(task);
   selectedRows.forEach((row) => {
     const contract = getListRevaluationPrimaryContract(row.collateral, task);
-    const contractId = contract?.id || row.collateral.contractIds?.[0] || task?.contractId || "Без договора";
+    const contractId = contract?.id || (hasExplicitScope ? "Без договора" : row.collateral.contractIds?.[0] || task?.contractId || "Без договора");
     if (!byContract.has(contractId)) byContract.set(contractId, { contractId, contract, rows: [] });
     byContract.get(contractId).rows.push(row);
   });
@@ -18308,7 +19167,10 @@ function getCollateralPledgeContractEntries(collateral) {
     ...item,
     number: String(item?.pledgeContractNumber || item?.number || "").trim(),
     date: String(item?.pledgeContractDate || item?.date || "").trim(),
-    linkedContract: item?.linkedContract || item?.contract || item?.pledgeContractMainContractId || ""
+    linkedContract: item?.linkedContract || item?.contract || item?.pledgeContractMainContractId || "",
+    status: item?.status === "Неактивен" ? "Неактивен" : "Активен",
+    originalNumber: String(item?.originalNumber || item?.pledgeContractNumber || item?.number || "").trim(),
+    originalDate: String(item?.originalDate || item?.pledgeContractDate || item?.date || "").trim()
   }));
   const legacy = {
     number: String(collateral?.pledgeContractNumber || mainInfo["Номер договора залога"] || fields["Номер договора залога"] || "").trim(),
@@ -18328,7 +19190,11 @@ function getCollateralPledgeContractEntries(collateral) {
       unique.set(key, item);
       return;
     }
-    ["linkedContract", "amount", "allocated", "currency", "product"].forEach((field) => {
+    ["linkedContract", "amount", "allocated", "currency", "product", "status", "deactivatedAt", "deactivatedBy", "deactivationComment"].forEach((field) => {
+      if (field === "status" && item[field] === "Неактивен") {
+        current[field] = item[field];
+        return;
+      }
       if (!current[field] && item[field]) current[field] = item[field];
     });
   });
@@ -18385,9 +19251,13 @@ function getCollateralContractTableRows(collateral) {
       pledgeRecordsByNumber.delete(existingKey);
       pledgeRecordsByNumber.set(key, existing);
     }
-    ["amount", "allocated", "currency", "product", "linkedContract"].forEach((field) => {
+    ["amount", "allocated", "currency", "product", "linkedContract", "status", "deactivatedAt", "deactivatedBy", "deactivationComment"].forEach((field) => {
       const currentValue = existing[field];
       const nextValue = record[field];
+      if (field === "status" && nextValue === "Неактивен") {
+        existing[field] = nextValue;
+        return;
+      }
       const currentIsSet = currentValue !== null && currentValue !== undefined && String(currentValue).trim() !== "";
       const nextIsSet = nextValue !== null && nextValue !== undefined && String(nextValue).trim() !== "";
       if (!currentIsSet && nextIsSet) existing[field] = nextValue;
@@ -18399,7 +19269,11 @@ function getCollateralContractTableRows(collateral) {
     amount: item.amount !== null && item.amount !== undefined && String(item.amount).trim() !== "" ? item.amount : item.allocated,
     currency: item.currency,
     product: item.product,
-    linkedContract: item.linkedContract
+    linkedContract: item.linkedContract,
+    status: item.status,
+    deactivatedAt: item.deactivatedAt,
+    deactivatedBy: item.deactivatedBy,
+    deactivationComment: item.deactivationComment
   }));
   const pledgeRecords = [...pledgeRecordsByNumber.values()];
   const resolveLinkedContract = (item) => {
@@ -18439,6 +19313,10 @@ function getCollateralContractTableRows(collateral) {
       creditContractDate: contract?.startDate || contract?.date || "",
       pledgeContractNumber: item?.number || "",
       pledgeContractDate: item?.date || "",
+      pledgeContractStatus: item?.number || item?.date ? (item.status === "Неактивен" ? "Неактивен" : "Активен") : "",
+      pledgeContractDeactivatedAt: item?.deactivatedAt || "",
+      pledgeContractDeactivatedBy: item?.deactivatedBy || "",
+      pledgeContractDeactivationComment: item?.deactivationComment || "",
       amount,
       currency: amountFromContract
         ? contract?.currency || ""
@@ -18466,13 +19344,96 @@ function getCollateralContractTableRows(collateral) {
 
 function renderCollateralContracts(collateral) {
   const rows = getCollateralContractTableRows(collateral);
-  return `<section class="panel table-panel"><h2>Договоры и обеспечения</h2><table class="collateral-deals-table"><thead><tr><th>Продукт</th><th>Номер кредитного договора</th><th>Дата кредитного договора</th><th>Договор залога</th><th>Дата договора залога</th><th>Сумма/лимит</th><th>Валюта</th></tr></thead><tbody>${rows.length ? rows.map((row) => `<tr><td>${escapeHtml(row.product || "-")}</td><td>${escapeHtml(row.creditContractNumber || "-")}</td><td>${escapeHtml(formatRegistryDateTime(row.creditContractDate))}</td><td>${escapeHtml(row.pledgeContractNumber || "-")}</td><td>${escapeHtml(formatRegistryDateTime(row.pledgeContractDate))}</td><td>${escapeHtml(formatCollateralContractAmount(row.amount))}</td><td>${escapeHtml(row.currency || "-")}</td></tr>`).join("") : `<tr><td colspan="7">Договоры и обеспечения не указаны.</td></tr>`}</tbody></table></section>`;
+  return `<section class="panel table-panel"><h2>Договоры и обеспечения</h2><table class="collateral-deals-table"><thead><tr><th>Продукт</th><th>Номер кредитного договора</th><th>Дата кредитного договора</th><th>Договор залога</th><th>Дата договора залога</th><th>Статус договора залога</th><th>Сумма/лимит</th><th>Валюта</th></tr></thead><tbody>${rows.length ? rows.map((row) => {
+    const deactivationDetails = [row.pledgeContractDeactivatedBy, row.pledgeContractDeactivatedAt ? formatRegistryDateTime(row.pledgeContractDeactivatedAt) : "", row.pledgeContractDeactivationComment].filter(Boolean).join(" · ");
+    return `<tr><td>${escapeHtml(row.product || "-")}</td><td>${escapeHtml(row.creditContractNumber || "-")}</td><td>${escapeHtml(formatRegistryDateTime(row.creditContractDate))}</td><td>${escapeHtml(row.pledgeContractNumber || "-")}</td><td>${escapeHtml(formatRegistryDateTime(row.pledgeContractDate))}</td><td${deactivationDetails ? ` title="${escapeHtml(deactivationDetails)}"` : ""}>${escapeHtml(row.pledgeContractStatus || "-")}</td><td>${escapeHtml(formatCollateralContractAmount(row.amount))}</td><td>${escapeHtml(row.currency || "-")}</td></tr>`;
+  }).join("") : `<tr><td colspan="8">Договоры и обеспечения не указаны.</td></tr>`}</tbody></table></section>`;
 }
 
 function getTaskCollateralContractRows(collaterals = []) {
+  const task = arguments[1] || null;
   const rows = new Map();
+  const application = task ? getTaskApplication(task) : null;
+  const taskDeals = task
+    ? getTaskApplicationDealRows(task, application, getTaskContracts(task, collaterals), collaterals)
+    : [];
+  const linkedByContract = new Map();
+  taskDeals.forEach((deal) => {
+    const contract = getApplicationDealContract(deal);
+    [contract?.id, deal.contractId, contract?.number, deal.contractNumber]
+      .map((value) => String(value || "").trim().toLocaleLowerCase("ru-RU"))
+      .filter(Boolean)
+      .forEach((key) => linkedByContract.set(key, deal.includedInApplication === true));
+  });
+  const withApplicationLink = (row) => {
+    const key = String(row.creditContractNumber || "").trim().toLocaleLowerCase("ru-RU");
+    return { ...row, includedInApplication: linkedByContract.get(key) === true };
+  };
+  const hasExplicitScope = Array.isArray(task?.applicationDealsSnapshot) || hasExplicitApplicationDealRows(application);
+  if (hasExplicitScope) {
+    const addRow = (row) => {
+      if (row.pledgeContractStatus === "Неактивен") return;
+      const key = JSON.stringify([
+        String(row.creditContractNumber || "").trim().toLocaleLowerCase("ru-RU"),
+        String(row.pledgeContractNumber || "").trim().toLocaleLowerCase("ru-RU"),
+        String(row.pledgeContractDate || "").trim()
+      ]);
+      if (!rows.has(key)) rows.set(key, withApplicationLink(row));
+    };
+    taskDeals.forEach((deal) => {
+      const contract = getApplicationDealContract(deal) || {
+        id: deal.contractId || "",
+        number: deal.contractNumber || "",
+        startDate: deal.contractDate || "",
+        product: deal.product || "",
+        limit: deal.limit || "",
+        currency: deal.currency || ""
+      };
+      const creditNumber = contract.number || deal.contractNumber || contract.id || deal.contractId || "";
+      const linkedPledges = normalizeApplicationPledgeContractLinks(deal.pledgeContractLinks);
+      if (linkedPledges.length) {
+        linkedPledges.forEach((link) => {
+          const linkedCollaterals = link.collateralIds.map(getCollateral).filter(Boolean);
+          const matches = linkedCollaterals.flatMap((collateral) => getCollateralContractTableRows(collateral).filter((row) =>
+            String(row.creditContractNumber || "").trim().toLocaleLowerCase("ru-RU") === String(creditNumber).trim().toLocaleLowerCase("ru-RU")
+            && String(row.pledgeContractNumber || "").trim().toLocaleLowerCase("ru-RU") === String(link.number || "").trim().toLocaleLowerCase("ru-RU")
+            && String(row.pledgeContractDate || "").trim() === String(link.date || "").trim()
+          ));
+          if (matches.length) matches.forEach(addRow);
+          else addRow({
+            product: normalizeCollateralContractProduct(contract.product),
+            creditContractNumber: creditNumber,
+            creditContractDate: contract.startDate || deal.contractDate || "",
+            pledgeContractNumber: link.number,
+            pledgeContractDate: link.date,
+            pledgeContractStatus: "Активен",
+            amount: contract.limit ?? deal.limit ?? "",
+            currency: contract.currency || deal.currency || ""
+          });
+        });
+        return;
+      }
+      const emptyPledgeRows = collaterals.flatMap((collateral) => getCollateralContractTableRows(collateral).filter((row) =>
+        String(row.creditContractNumber || "").trim().toLocaleLowerCase("ru-RU") === String(creditNumber).trim().toLocaleLowerCase("ru-RU")
+        && !row.pledgeContractNumber && !row.pledgeContractDate
+      ));
+      if (emptyPledgeRows.length) emptyPledgeRows.forEach(addRow);
+      else addRow({
+        product: normalizeCollateralContractProduct(contract.product),
+        creditContractNumber: creditNumber,
+        creditContractDate: contract.startDate || deal.contractDate || "",
+        pledgeContractNumber: "",
+        pledgeContractDate: "",
+        pledgeContractStatus: "",
+        amount: contract.limit ?? deal.limit ?? "",
+        currency: contract.currency || deal.currency || ""
+      });
+    });
+    return [...rows.values()];
+  }
   collaterals.forEach((collateral) => {
     getCollateralContractTableRows(collateral).forEach((row) => {
+      if (row.pledgeContractStatus === "Неактивен") return;
       const key = JSON.stringify([
         row.product,
         String(row.creditContractNumber || "").trim().toLocaleLowerCase("ru-RU"),
@@ -18482,20 +19443,21 @@ function getTaskCollateralContractRows(collaterals = []) {
         row.amount,
         row.currency
       ]);
-      if (!rows.has(key)) rows.set(key, row);
+      if (!rows.has(key)) rows.set(key, withApplicationLink(row));
     });
   });
   return [...rows.values()];
 }
 
 function renderTaskCollateralContractsTab(collaterals = []) {
-  const rows = getTaskCollateralContractRows(collaterals);
+  const task = arguments[1] || null;
+  const rows = getTaskCollateralContractRows(collaterals, task);
   return `
     <section class="panel table-panel task-collateral-contracts-panel">
       <h2 class="shared-component-title">Договоры и обеспечения</h2>
       <div class="table-wrap compact-table">
         <table class="collateral-deals-table">
-          <thead><tr><th>Продукт</th><th>Номер кредитного договора</th><th>Дата кредитного договора</th><th>Договор залога</th><th>Дата договора залога</th><th>Сумма/лимит</th><th>Валюта</th></tr></thead>
+          <thead><tr><th>Продукт</th><th>Номер кредитного договора</th><th>Дата кредитного договора</th><th>Договор залога</th><th>Дата договора залога</th><th>Сумма/лимит</th><th>Валюта</th><th>Связан с заявкой</th></tr></thead>
           <tbody>${rows.length ? rows.map((row) => `
             <tr>
               <td>${escapeHtml(row.product || "-")}</td>
@@ -18505,8 +19467,9 @@ function renderTaskCollateralContractsTab(collaterals = []) {
               <td>${escapeHtml(formatRegistryDateTime(row.pledgeContractDate))}</td>
               <td>${escapeHtml(formatCollateralContractAmount(row.amount))}</td>
               <td>${escapeHtml(row.currency || "-")}</td>
+              <td class="task-deal-link-cell">${renderApplicationDealLinkIndicator(row, "task")}</td>
             </tr>
-          `).join("") : `<tr><td colspan="7"><div class="empty-state compact">У объектов задачи договоры и обеспечения не указаны.</div></td></tr>`}</tbody>
+          `).join("") : `<tr><td colspan="8"><div class="empty-state compact">У объектов задачи договоры и обеспечения не указаны.</div></td></tr>`}</tbody>
         </table>
       </div>
     </section>
@@ -19193,6 +20156,7 @@ function hydrateNewTaskContextFromSelectedCollaterals() {
 function createDraftApplicationDeal(overrides = {}) {
   return {
     id: overrides.id || `deal-${Date.now()}-${Math.random().toString(16).slice(2, 7)}`,
+    isManualDraftRow: overrides.isManualDraftRow === true,
     clientName: overrides.clientName || "",
     inn: overrides.inn || "",
     contractId: overrides.contractId || "",
@@ -19203,6 +20167,9 @@ function createDraftApplicationDeal(overrides = {}) {
     currency: Object.hasOwn(overrides, "currency") ? (overrides.currency || "") : "RUB",
     collateralIds: uniqueItems(overrides.collateralIds || []),
     pledgeContractLinks: normalizeApplicationPledgeContractLinks(overrides.pledgeContractLinks),
+    includedInApplication: Object.hasOwn(overrides, "includedInApplication")
+      ? (overrides.includedInApplication === true || ["true", "да", "on", "1"].includes(String(overrides.includedInApplication ?? "").trim().toLocaleLowerCase("ru-RU")))
+      : false,
     comment: overrides.comment || ""
   };
 }
@@ -19293,7 +20260,7 @@ function getApplicationPledgeContractOptions(collaterals = []) {
 function getApplicationPledgeContractLinksForSave(value, options = [], selectedCollateralIds = []) {
   const selected = normalizeApplicationPledgeContractLinks(value);
   return selected.flatMap((link) => {
-    const sourceNumber = String(link.originNumber || link.number || "").trim().toLocaleLowerCase("ru-RU");
+    const sourceNumber = String(link.originNumber ?? link.number ?? "").trim().toLocaleLowerCase("ru-RU");
     const sourceDate = String(link.originDate ?? link.date ?? "").trim();
     const selectedIds = new Set(link.collateralIds);
     const matchingOptions = options.filter((item) =>
@@ -19305,7 +20272,7 @@ function getApplicationPledgeContractLinksForSave(value, options = [], selectedC
       const collateralIds = option.collateralIds.filter((id) => selectedIds.has(id));
       return collateralIds.length ? [{ ...option, number: link.number, date: link.date, collateralIds }] : [];
     });
-    if (link.originNumber || link.originDate) return [];
+    if (Object.hasOwn(link, "originNumber") || Object.hasOwn(link, "originDate")) return [];
     const eligibleIds = new Set([
       ...selectedCollateralIds,
       ...options.flatMap((option) => option.collateralIds)
@@ -19318,7 +20285,7 @@ function getApplicationPledgeContractLinksForSave(value, options = [], selectedC
 function getApplicationPledgeContractSelectedKeys(value, options = []) {
   const links = normalizeApplicationPledgeContractLinks(value);
   return new Set(options.filter((option) => links.some((link) =>
-    String(link.originNumber || link.number || "").trim().toLocaleLowerCase("ru-RU") === String(option.number || "").trim().toLocaleLowerCase("ru-RU")
+    String(link.originNumber ?? link.number ?? "").trim().toLocaleLowerCase("ru-RU") === String(option.number || "").trim().toLocaleLowerCase("ru-RU")
     && String(link.originDate ?? link.date ?? "").trim() === String(option.date || "").trim()
     && option.collateralIds.some((id) => link.collateralIds.includes(id))
   )).map((option) => option.key));
@@ -19389,7 +20356,7 @@ function syncApplicationPledgeContractsToCollaterals(deals = []) {
         const records = Array.isArray(collateral.pledgeContracts)
           ? collateral.pledgeContracts
           : getCollateralPledgeContractEntries(collateral).map((item) => ({ ...item }));
-        const sourceNumber = String(link.originNumber || link.number || "").trim().toLocaleLowerCase("ru-RU");
+        const sourceNumber = String(link.originNumber ?? link.number ?? "").trim().toLocaleLowerCase("ru-RU");
         const sourceDate = String(link.originDate ?? link.date ?? "").trim();
         const targetNumber = String(link.number || "").trim();
         const targetDate = String(link.date || "").trim();
@@ -19469,21 +20436,45 @@ function mergeCollateralPledgeContractsIntoDraft(collateralIds = []) {
   collaterals.forEach((collateral) => {
     getCollateralPledgeContractEntries(collateral).forEach((entry) => {
       if (!entry.number && !entry.date) return;
+      const alreadyLinkedToCollateral = rows.some((row) =>
+        normalizeApplicationPledgeContractLinks(row.pledgeContractLinks).some((link) =>
+          String(link.originNumber ?? link.number).trim().toLocaleLowerCase("ru-RU") === String(entry.number).trim().toLocaleLowerCase("ru-RU")
+          && String(link.originDate ?? link.date).trim() === String(entry.date || "").trim()
+          && link.collateralIds.includes(collateral.id)
+        )
+      );
+      if (alreadyLinkedToCollateral) return;
       const linkedContract = String(entry.linkedContract || "").trim();
       const collateralContractIds = uniqueItems(collateral.contractIds || []);
-      let target = rows.find((row) => linkedContract && [row.contractId, row.contractNumber].includes(linkedContract));
-      if (!target && collateralContractIds.length) {
+      const linkedContractKey = linkedContract.toLocaleLowerCase("ru-RU");
+      const linkedCreditContract = linkedContract
+        ? getContract(linkedContract) || getContractByNumber(linkedContract)
+        : null;
+      let target = rows.find((row) => {
+        if (!linkedContract) return false;
+        const rowContract = getApplicationDealContract(row);
+        return [row.contractId, row.contractNumber, rowContract?.id, rowContract?.number]
+          .some((value) => String(value || "").trim().toLocaleLowerCase("ru-RU") === linkedContractKey);
+      });
+      if (!target && linkedCreditContract) {
+        target = rows.find((row) => getApplicationDealContract(row)?.id === linkedCreditContract.id);
+        if (!target) {
+          target = createDraftApplicationDealFromContract(linkedCreditContract);
+          rows.push(target);
+        }
+      }
+      if (!target && !linkedContract && collateralContractIds.length) {
         const matchingContracts = rows.filter((row) => collateralContractIds.includes(row.contractId));
         if (matchingContracts.length === 1) target = matchingContracts[0];
       }
-      if (!target && rows.length === 1) target = rows[0];
+      if (!target && !linkedContract && !collateralContractIds.length && rows.length === 1) target = rows[0];
       if (!target) {
         target = createDraftApplicationDeal({ currency: "" });
         rows.push(target);
       }
       const links = normalizeApplicationPledgeContractLinks(target.pledgeContractLinks);
       const alreadyLinked = links.some((link) =>
-        String(link.originNumber || link.number).trim().toLocaleLowerCase("ru-RU") === String(entry.number).trim().toLocaleLowerCase("ru-RU")
+        String(link.originNumber ?? link.number).trim().toLocaleLowerCase("ru-RU") === String(entry.number).trim().toLocaleLowerCase("ru-RU")
         && String(link.originDate ?? link.date).trim() === String(entry.date || "").trim()
         && link.collateralIds.includes(collateral.id)
       );
@@ -19503,7 +20494,7 @@ function mergeCollateralPledgeContractsIntoDraft(collateralIds = []) {
 }
 
 function addApplicationDealRow() {
-  getDraftApplicationDeals().push(createDraftApplicationDeal());
+  getDraftApplicationDeals().push(createDraftApplicationDeal({ isManualDraftRow: true }));
   syncApplicationDealLegacyFields();
 }
 
@@ -19606,7 +20597,7 @@ function submitApplicationPledgeContractChange() {
       return;
     }
     if (links.some((link) =>
-      String(link.originNumber || link.number).toLocaleLowerCase("ru-RU") === String(option.number).toLocaleLowerCase("ru-RU")
+      String(link.originNumber ?? link.number).toLocaleLowerCase("ru-RU") === String(option.number).toLocaleLowerCase("ru-RU")
       && String(link.originDate ?? link.date) === String(option.date)
       && link.collateralIds.includes(option.collateralId)
     )) {
@@ -19631,7 +20622,7 @@ function submitApplicationPledgeContractChange() {
     const originalNumber = String(modal.number || "").trim();
     const originalDate = String(modal.date || "").trim();
     const link = links.find((item) =>
-      (item.originNumber || item.number) === originalNumber
+      (item.originNumber ?? item.number) === originalNumber
       && String(item.originDate ?? item.date) === originalDate
       && item.collateralIds.includes(modal.collateralId)
     );
@@ -19639,7 +20630,7 @@ function submitApplicationPledgeContractChange() {
       addToast("Договор не найден в строке", "Обновите карточку заявки и повторите изменение.", "warn");
       return;
     }
-    link.originNumber = link.originNumber || originalNumber;
+    link.originNumber = link.originNumber ?? originalNumber;
     link.originDate = link.originDate ?? originalDate;
     link.number = number;
     link.date = date;
@@ -19778,6 +20769,42 @@ function fillApplicationDealFromContract(row) {
   row.currency = contract.currency || "";
 }
 
+function persistVerifierApplicationDealSelection(application, row, previousValue) {
+  const selectedCollateralIds = uniqueItems(state.newTask.selectedCollateralIds || []);
+  const collaterals = selectedCollateralIds.map(getCollateral).filter(Boolean);
+  const pledgeContractOptions = getApplicationPledgeContractOptions(collaterals);
+  const deals = normalizeApplicationDealsForSave(
+    getDraftApplicationDeals(),
+    state.newTask.dealClientName || getApplicationClientName(application),
+    state.newTask.dealClientInn || getApplicationInn(application),
+    pledgeContractOptions,
+    selectedCollateralIds
+  );
+  const contracts = uniqueItems(deals.map((deal) => deal.contractId).filter(Boolean)).map(getContract).filter(Boolean);
+  const products = uniqueItems(deals.map((deal) => deal.product));
+  const contractNumbers = uniqueItems(deals.map((deal) => deal.contractNumber).filter(Boolean)).join(", ");
+  const currencies = uniqueItems(deals.map((deal) => deal.currency).filter(Boolean));
+  const hasKnownCreditContract = deals.some((deal) => deal.contractId || deal.contractNumber);
+  const persisted = persistApplicationMutation(() => {
+    application.deals = stripApplicationPledgeContractOrigins(deals);
+    application.dealScopeExplicit = true;
+    application.contractId = contracts[0]?.id || "";
+    application.contractIds = contracts.map((contract) => contract.id);
+    application.contractNumber = contractNumbers;
+    application.product = products[0] || "";
+    application.products = products;
+    application.limit = deals.reduce((sum, deal) => sum + parseNumericInput(deal.limit), 0);
+    application.currency = currencies[0] || (hasKnownCreditContract ? "" : application.currency || "RUB");
+    addApplicationHistoryEvent(application, {
+      action: "Изменение договорного состава заявки",
+      oldValue: previousValue ? "Связан с заявкой" : "Не связан с заявкой",
+      newValue: row.includedInApplication ? "Связан с заявкой" : "Не связан с заявкой",
+      comment: `Для кредитного договора ${row.contractNumber || getContract(row.contractId)?.number || "без номера"} ${row.includedInApplication ? "установлена" : "снята"} отметка «Связан с заявкой». Договор остается в перечне договоров клиента.`
+    });
+  });
+  return Boolean(persisted);
+}
+
 function updateApplicationDealField(target) {
   const index = Number(target.dataset.applicationDealIndex);
   const field = target.dataset.applicationDealField;
@@ -19789,6 +20816,22 @@ function updateApplicationDealField(target) {
     const selectedKeys = [...(target.closest(".task-multi-select")?.querySelectorAll("[data-application-deal-pledge-contract]:checked") || [])]
       .map((input) => input.value);
     row.pledgeContractLinks = normalizeApplicationPledgeContractLinks(selectedKeys.map((key) => optionByKey.get(key)).filter(Boolean));
+    return;
+  }
+  if (field === "includedInApplication") {
+    const previousValue = row.includedInApplication !== false;
+    row.includedInApplication = Boolean(target.checked);
+    syncApplicationDealLegacyFields();
+    const applicationKey = String(state.newTask.key || "");
+    const application = applicationKey.startsWith("application-card:")
+      ? getApplicationByIdOrNumber(applicationKey.slice("application-card:".length))
+      : null;
+    if (application && canVerifierWorkOnApplication(application) && !canEditApplicationAsInitiator(application)
+      && !persistVerifierApplicationDealSelection(application, row, previousValue)) {
+      row.includedInApplication = previousValue;
+      syncApplicationDealLegacyFields();
+      addToast("Изменение не сохранено", "Не удалось сохранить договорный состав заявки.", "warn");
+    }
     return;
   }
   if (field === "contractId") {
@@ -19951,10 +20994,11 @@ function renderApplicationDealPledgeContractPicker(row, index, collaterals) {
   `;
 }
 
-function renderApplicationDealsTable(rows, selectedCollaterals, contractOptions, productOptions) {
+function renderApplicationDealsTable(rows, selectedCollaterals, contractOptions, productOptions, canChangeInclusion = true) {
   const clientContracts = getApplicationClientCreditContracts();
+  ensureApplicationClientCreditDealRows(rows, state.newTask.dealClientName, state.newTask.dealClientInn);
   const eligibleContractIds = new Set(clientContracts.map((contract) => contract.id));
-  const visibleRows = rows.filter((row) => eligibleContractIds.has(row.contractId) || row.pledgeContractLinks?.length);
+  const visibleRows = rows.filter((row) => row.isManualDraftRow || eligibleContractIds.has(row.contractId) || row.pledgeContractLinks?.length);
   if (!visibleRows.length && (clientContracts.length || selectedCollaterals.length)) {
     let blankRow = rows.find((row) => !row.contractId && !row.pledgeContractLinks?.length);
     if (!blankRow) {
@@ -19965,18 +21009,20 @@ function renderApplicationDealsTable(rows, selectedCollaterals, contractOptions,
   }
   const tableBody = visibleRows.length ? visibleRows.map((row) => {
     const creditContract = getContract(row.contractId) || getContractByNumber(row.contractNumber);
+    const creditContractNumber = row.contractNumber || creditContract?.number || "";
     return `
       <tr>
         <td><input value="${escapeHtml(row.product || creditContract?.product || "")}" readonly aria-label="Продукт"></td>
-        <td><select data-application-deal-index="${rows.indexOf(row)}" data-application-deal-field="contractId" aria-label="Номер кредитного договора">${renderApplicationCreditContractOptions(row, clientContracts)}</select></td>
+        <td><input value="${escapeHtml(creditContractNumber || "")}" readonly aria-label="Номер кредитного договора"></td>
         <td><input type="date" value="${escapeHtml(getDocumentDateInputValue(row.contractDate || creditContract?.startDate))}" readonly aria-label="Дата кредитного договора"></td>
         <td><input value="${escapeHtml(row.limit ? Number(row.limit).toLocaleString("ru-RU") : "")}" readonly aria-label="Сумма/лимит"></td>
         <td><input value="${escapeHtml(row.currency || "")}" readonly aria-label="Валюта"></td>
         <td>${renderApplicationDealPledgeContractPicker(row, rows.indexOf(row), selectedCollaterals)}</td>
-        <td><button class="icon-btn" title="Удалить строку" data-action="remove-application-deal" data-index="${rows.indexOf(row)}">x</button></td>
+        <td class="application-deal-include-cell"><input class="application-deal-include-checkbox" type="checkbox" data-application-deal-index="${rows.indexOf(row)}" data-application-deal-field="includedInApplication" aria-label="Связать кредитный договор ${escapeHtml(creditContractNumber || "без номера")} с заявкой" title="Отметить связь договора с заявкой" ${creditContractNumber && row.includedInApplication ? "checked" : ""} ${creditContractNumber && canChangeInclusion ? "" : "disabled"}></td>
+        <td>${!creditContractNumber && !row.pledgeContractLinks?.length ? `<button class="icon-btn" title="Удалить пустую строку" data-action="remove-application-deal" data-index="${rows.indexOf(row)}">x</button>` : ""}</td>
       </tr>
     `;
-  }).join("") : `<tr><td colspan="7"><div class="empty-state compact">${selectedCollaterals.length ? "Договоры залога появятся из карточек выбранных объектов. Кредитных договоров у клиента не найдено." : "Выберите клиента, чтобы увидеть его действующие кредитные договоры."}</div></td></tr>`;
+  }).join("") : `<tr><td colspan="8"><div class="empty-state compact">${selectedCollaterals.length ? "Договоры залога появятся из карточек выбранных объектов. Кредитных договоров у клиента не найдено." : "Выберите клиента, чтобы увидеть его действующие кредитные договоры."}</div></td></tr>`;
   return `
     <section class="application-deals-editor">
       <div class="panel-title">
@@ -19985,12 +21031,12 @@ function renderApplicationDealsTable(rows, selectedCollaterals, contractOptions,
           <span class="panel-note shared-component-hint">Отображаются существующие кредитные договоры клиента и договоры залога выбранных объектов.</span>
         </div>
         <div class="inline-actions application-deals-header-actions">
-          ${clientContracts.length ? `<button class="btn btn-secondary" data-action="add-application-deal">Добавить договор клиента</button>` : ""}
+          ${canChangeInclusion ? `<button type="button" class="btn btn-secondary btn-small" data-action="add-application-deal">Добавить строку</button>` : ""}
         </div>
       </div>
       <div class="application-deals-table-wrap">
-        <table class="application-deals-table">
-          <thead><tr>${APPLICATION_DEAL_COLUMNS.map((label) => `<th>${escapeHtml(label)}</th>`).join("")}<th>Договоры залога</th><th></th></tr></thead>
+        <table class="application-deals-table application-deals-edit-table">
+          <thead><tr>${APPLICATION_DEAL_COLUMNS.map((label) => `<th>${escapeHtml(label)}</th>`).join("")}<th>Договоры залога</th><th>Связан с заявкой</th><th></th></tr></thead>
           <tbody>${tableBody}</tbody>
         </table>
       </div>
@@ -20307,6 +21353,7 @@ function ensureApplicationCardDraft(application) {
   const key = `application-card:${application.id || application.number}`;
   if (state.newTask.key === key) {
     state.newTask.applicationStatus = application.status || state.newTask.applicationStatus || "Новая";
+    state.newTask.verifier = application.verifier || "";
     state.newTask.bank ??= application.bank || "";
     state.newTask.financialGroupParticipant ??= application.financialGroupParticipant || "";
     return;
@@ -20314,31 +21361,35 @@ function ensureApplicationCardDraft(application) {
   const collaterals = getApplicationCollaterals(application);
   const contracts = getApplicationContracts(application);
   const deals = getApplicationDealRows(application);
+  const explicitDealScope = hasExplicitApplicationDealRows(application);
+  const applicationDeals = deals;
   const clientName = getApplicationClientName(application);
   const clientInn = getApplicationInn(application);
   const products = getApplicationProducts(application);
   const preInspections = getApplicationPreInspectionRecords(application);
   const preInspection = preInspections[0] || createApplicationPreInspectionRow();
   const currencies = uniqueItems([
-    ...deals.map((row) => row.currency),
-    application.currency,
+    ...applicationDeals.map((row) => row.currency),
+    ...(explicitDealScope ? [] : [application.currency]),
     ...contracts.map((contract) => contract.currency)
   ].filter(Boolean));
   state.newTask = {
     key,
     type: "Заявка",
     applicationNumber: application.number || application.id || "",
-    contractId: application.contractId || contracts[0]?.id || "",
+    contractId: contracts[0]?.id || (explicitDealScope ? "" : application.contractId || ""),
     contractNumber: uniqueItems([
-      ...deals.map((row) => row.contractNumber),
+      ...applicationDeals.map((row) => row.contractNumber),
       ...contracts.map((contract) => contract.number),
-      application.contractNumber
+      ...(explicitDealScope ? [] : [application.contractNumber])
     ].filter(Boolean)).join(", "),
     dealClientName: clientName === "-" ? "" : clientName,
     dealClientInn: clientInn === "-" ? "" : clientInn,
     dealProduct: products.join(", "),
-    dealLimit: application.limit || sumBy(deals, (row) => parseNumericInput(row.limit)) || "",
-    dealCurrency: currencies[0] || "RUB",
+    dealLimit: explicitDealScope
+      ? applicationDeals.reduce((sum, row) => sum + Number(row.limit || 0), 0) || ""
+      : application.limit || applicationDeals.reduce((sum, row) => sum + Number(row.limit || 0), 0) || "",
+    dealCurrency: currencies[0] || (explicitDealScope ? "" : "RUB"),
     participantName: application.participantName || (clientName === "-" ? "" : clientName),
     participantInn: application.participantInn || application.inn || (clientInn === "-" ? "" : clientInn),
     applicationType: getApplicationType(application),
@@ -20441,7 +21492,7 @@ function renderApplicationCreate(query, options = {}) {
   const bankOptions = renderApplicationReferenceOptions(APPLICATION_BANK_OPTIONS, state.newTask.bank || "");
   const financialGroupOptions = renderApplicationReferenceOptions(APPLICATION_FINANCIAL_GROUP_OPTIONS, state.newTask.financialGroupParticipant || "");
   const creditProgramField = renderApplicationCreditProgramField(state.newTask.creditProgram || "", parameterDisabledAttr);
-  const verifierOptions = getApplicationVerifierOptions(state.newTask.verifier || "");
+  const verifierValue = isCard ? application?.verifier || "" : state.newTask.verifier || "";
   const newCreditFields = state.newTask.newCredit ? `
             <label>Программа кредитования${creditProgramField}</label>
             <label>Сумма кредита<input id="newTaskCreditAmount" data-new-task-field="creditAmount" value="${escapeHtml(state.newTask.creditAmount ?? "")}" inputmode="decimal"${parameterReadonlyAttr}></label>
@@ -20480,8 +21531,8 @@ function renderApplicationCreate(query, options = {}) {
         </div>
         <div class="form-grid task-context-grid application-parameter-grid${parameterGridClass}">
           <div class="application-parameter-row application-parameter-row-client">
-            <label>Клиент<input id="newTaskDealClientName" data-new-task-field="dealClientName" value="${escapeHtml(state.newTask.dealClientName)}" placeholder="Наименование / ФИО"${parameterReadonlyAttr}></label>
-            <label>ИНН клиента<input id="newTaskDealClientInn" data-new-task-field="dealClientInn" value="${escapeHtml(state.newTask.dealClientInn)}" inputmode="numeric" placeholder="ИНН"${parameterReadonlyAttr}></label>
+            <label class="application-client-name-field">Клиент<input id="newTaskDealClientName" data-new-task-field="dealClientName" value="${escapeHtml(state.newTask.dealClientName)}" placeholder="Наименование / ФИО"${parameterReadonlyAttr}></label>
+            <label class="application-client-inn-field">ИНН клиента<input id="newTaskDealClientInn" data-new-task-field="dealClientInn" value="${escapeHtml(state.newTask.dealClientInn)}" inputmode="numeric" placeholder="ИНН"${parameterReadonlyAttr}></label>
           </div>
           <div class="application-parameter-row application-parameter-row-application">
             <label>Тип заявки<select id="newTaskApplicationType" data-new-task-field="applicationType"${parameterDisabledAttr}>${renderApplicationTypeOptions(state.newTask.applicationType)}</select></label>
@@ -20495,7 +21546,7 @@ function renderApplicationCreate(query, options = {}) {
             <label>Сегмент инициатора<select id="newTaskInitiatorSegment" data-new-task-field="initiatorSegment"${parameterDisabledAttr}>${segmentOptions}</select></label>
             <label>Банк<select id="newTaskBank" data-new-task-field="bank"${parameterDisabledAttr}>${bankOptions}</select></label>
             <label>Участник финансовой группы<select id="newTaskFinancialGroupParticipant" data-new-task-field="financialGroupParticipant"${parameterDisabledAttr}>${financialGroupOptions}</select></label>
-            <label>Верификатор<select id="newTaskVerifier" data-new-task-field="verifier"${parameterDisabledAttr}>${verifierOptions}</select></label>
+            <label>Верификатор<input id="newTaskVerifier" value="${escapeHtml(verifierValue)}" readonly aria-readonly="true"></label>
           </div>
           ${newCreditRow}
           <div class="application-parameter-row application-parameter-row-comment">
@@ -20507,7 +21558,7 @@ function renderApplicationCreate(query, options = {}) {
         ${isCard && isEvaluationApplication(application) ? renderApplicationFinalConclusionBlock(application) : ""}
         <section class="panel application-form-group application-form-group-collateral-deals">
         ${renderApplicationCollateralObjectsInfo(draftTask, collaterals, activeCollateral, isCard ? application : null)}
-        ${renderApplicationDealsTable(dealRows, collaterals, contractOptions, productOptions)}
+        ${renderApplicationDealsTable(dealRows, collaterals, contractOptions, productOptions, !isCard || editableDraftCard || verifierCanWork)}
         </section>
         <section class="panel application-form-group application-form-group-inspection-contacts">
         ${renderApplicationPreInspectionBlock(getDraftApplicationPreInspections(), { application, collaterals, relatedTasks: application ? getApplicationTasks(application) : [] })}
@@ -20527,6 +21578,7 @@ function renderApplicationCreate(query, options = {}) {
       description: "Отображаются документы, привязанные к заявке, завершенным задачам и объектам залога.",
       className: "application-form-group application-form-group-documents"
       })}
+      ${isCard ? renderApplicationHistory(application) : ""}
     </section>
   `;
 }
@@ -21373,13 +22425,20 @@ function createNewCollateralDraft(context = "registry", collateral = null) {
       allocated: record.allocated,
       currency: record.currency || record.pledgeContractCurrency,
       product: record.product || record.pledgeProduct,
-      linkedContract: record.linkedContract || record.contract || record.pledgeContractMainContractId
+      linkedContract: record.linkedContract || record.contract || record.pledgeContractMainContractId,
+      status: record.status === "Неактивен" ? "Неактивен" : "Активен",
+      originalNumber: String(record.originalNumber || number).trim(),
+      originalDate: String(record.originalDate || date).trim(),
+      deactivatedAt: record.deactivatedAt || "",
+      deactivatedBy: record.deactivatedBy || "",
+      deactivationComment: record.deactivationComment || ""
     };
     const normalizedNumber = number.toLocaleLowerCase("ru-RU");
     const existing = pledgeContracts.find((item) => item.number.toLocaleLowerCase("ru-RU") === normalizedNumber && item.date === date);
     if (existing) {
       Object.entries(metadata).forEach(([field, value]) => {
-        if ((existing[field] === null || existing[field] === undefined || String(existing[field]).trim() === "")
+        if (field === "status" && value === "Неактивен") existing[field] = value;
+        else if ((existing[field] === null || existing[field] === undefined || String(existing[field]).trim() === "")
             && value !== null && value !== undefined && String(value).trim() !== "") existing[field] = value;
       });
       return;
@@ -22140,9 +23199,11 @@ function renderNewCollateralModal() {
                 <tbody>${draft.pledgeContracts?.length
                   ? draft.pledgeContracts.map((contract, index) => `
                     <tr>
-                      <td><input value="${escapeHtml(contract.number || "")}" data-new-collateral-pledge-contract-field="number" data-index="${index}" aria-label="Номер договора"></td>
-                      <td><input type="date" value="${escapeHtml(contract.date || "")}" data-new-collateral-pledge-contract-field="date" data-index="${index}" aria-label="Дата договора"></td>
-                      <td class="new-collateral-contract-actions"><button class="icon-btn" title="Удалить договор" aria-label="Удалить договор" data-action="remove-new-collateral-pledge-contract" data-index="${index}">×</button></td>
+                      <td><input value="${escapeHtml(contract.number || "")}" data-new-collateral-pledge-contract-field="number" data-index="${index}" aria-label="Номер договора" ${contract.status === "Неактивен" ? "disabled" : ""}></td>
+                      <td><input type="date" value="${escapeHtml(contract.date || "")}" data-new-collateral-pledge-contract-field="date" data-index="${index}" aria-label="Дата договора" ${contract.status === "Неактивен" ? "disabled" : ""}></td>
+                      <td class="new-collateral-contract-actions">${contract.status === "Неактивен"
+                        ? `<span class="pledge-contract-inactive-label" title="${escapeHtml(contract.deactivationComment || "Связь с договором неактивна")}">Неактивен</span>`
+                        : `<button class="icon-btn" title="Исключить залог из договора" aria-label="Исключить залог из договора" data-action="remove-new-collateral-pledge-contract" data-index="${index}">×</button>`}</td>
                     </tr>`).join("")
                   : `<tr><td class="new-collateral-contracts-empty" colspan="3">Договоры залога не добавлены.</td></tr>`}</tbody>
               </table>
@@ -22290,7 +23351,93 @@ function addNewCollateralPledgeContractRow() {
 function removeNewCollateralPledgeContractRow(index) {
   const rows = state.newCollateralDraft?.pledgeContracts;
   if (!rows || !Number.isInteger(index) || index < 0 || index >= rows.length) return;
+  const record = rows[index];
+  if (state.modal?.mode === "edit") {
+    if (record.status === "Неактивен") return;
+    if (!record.originalNumber && !record.originalDate) {
+      rows.splice(index, 1);
+      return;
+    }
+    state.modal = {
+      type: "pledgeContractDeactivation",
+      editorModal: { ...state.modal },
+      collateralId: state.modal.collateralId,
+      index
+    };
+    return;
+  }
   rows.splice(index, 1);
+}
+
+function renderPledgeContractDeactivationModal() {
+  const modal = state.modal || {};
+  const collateral = getCollateral(modal.collateralId);
+  const contract = state.newCollateralDraft?.pledgeContracts?.[modal.index];
+  if (!collateral || !contract) return "";
+  return `
+    <div class="modal-backdrop">
+      <section class="modal compact-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="pledgeContractDeactivationTitle">
+        <div class="modal-head"><h2 id="pledgeContractDeactivationTitle">Исключить залог из договора?</h2></div>
+        <div class="form-grid">
+          <label>Объект залога<textarea class="compact-confirm-value" rows="2" readonly>${escapeHtml(`${getCollateralObjectIdentifier(collateral) || collateral.id} · ${getCollateralName(collateral)}`)}</textarea></label>
+          <label>Договор залога<textarea class="compact-confirm-value" rows="2" readonly>${escapeHtml([contract.number, contract.date ? `от ${formatDocumentDateCell(contract.date)}` : ""].filter(Boolean).join(" ") || "-")}</textarea></label>
+        </div>
+        <label>Комментарий *<textarea id="pledgeContractDeactivationComment" required maxlength="1000" placeholder="Укажите причину деактивации связи"></textarea></label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-action="cancel-pledge-contract-deactivation">Отменить</button>
+          <button type="button" class="btn btn-primary" data-action="submit-pledge-contract-deactivation">Сохранить</button>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function cancelPledgeContractDeactivation() {
+  const editorModal = state.modal?.editorModal;
+  state.modal = editorModal ? { ...editorModal } : null;
+}
+
+function submitPledgeContractDeactivation() {
+  const modal = state.modal || {};
+  const contract = state.newCollateralDraft?.pledgeContracts?.[modal.index];
+  const collateral = getCollateral(modal.collateralId);
+  const comment = document.getElementById("pledgeContractDeactivationComment")?.value.trim() || "";
+  if (!contract || !collateral || contract.status === "Неактивен") {
+    cancelPledgeContractDeactivation();
+    return;
+  }
+  if (!comment) {
+    addToast("Укажите комментарий", "Комментарий к исключению договора залога обязателен.", "warn");
+    document.getElementById("pledgeContractDeactivationComment")?.focus();
+    return;
+  }
+  contract.status = "Неактивен";
+  contract.deactivatedAt = formatTaskHistoryDate();
+  contract.deactivatedBy = getRole().user;
+  contract.deactivationComment = comment;
+  cancelPledgeContractDeactivation();
+}
+
+function renderApplicationCollateralExclusionModal() {
+  const modal = state.modal || {};
+  const application = getApplication(modal.applicationId);
+  const collateral = getCollateral(modal.collateralId);
+  if (!application || !collateral) return "";
+  return `
+    <div class="modal-backdrop">
+      <section class="modal compact-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="applicationCollateralExclusionTitle">
+        <div class="modal-head"><h2 id="applicationCollateralExclusionTitle">Исключить залог из дальнейшей обработки?</h2></div>
+        <div class="form-grid">
+          <label>Объект залога<textarea class="compact-confirm-value" rows="2" readonly>${escapeHtml(`${getCollateralObjectIdentifier(collateral) || collateral.id} · ${getCollateralName(collateral)}`)}</textarea></label>
+        </div>
+        <label>Комментарий *<textarea id="applicationCollateralExclusionComment" required maxlength="1000" placeholder="Укажите причину исключения"></textarea></label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-action="cancel-application-collateral-exclusion">Отменить</button>
+          <button type="button" class="btn btn-primary" data-action="submit-application-collateral-exclusion">Сохранить</button>
+        </div>
+      </section>
+    </div>
+  `;
 }
 
 function renderImportCollateralsModal() {
@@ -22336,6 +23483,8 @@ function renderMobileInspectionModal() {
 
 function renderModal() {
   if (!state.modal) return "";
+  if (state.modal.type === "applicationCollateralExclusion") return renderApplicationCollateralExclusionModal();
+  if (state.modal.type === "pledgeContractDeactivation") return renderPledgeContractDeactivationModal();
   if (state.modal.type === "deleteApplication") {
     const application = (state.data.applications || []).find((item) => item.id === state.modal.applicationId);
     if (!application) return "";
@@ -22359,8 +23508,9 @@ function renderModal() {
   if (state.modal.type === "returnToInitiator") return renderReturnToInitiatorModal();
   if (state.modal.type === "applicationReturnToInitiator") return renderApplicationReturnModal();
   if (state.modal.type === "applicationTaskCreate") return renderApplicationTaskCreateModal();
-  if (state.modal.type === "excludeApplicationTasks") return renderExcludeApplicationTasksModal();
+  if (state.modal.type === "excludeApplicationTask") return renderExcludeApplicationTaskModal();
   if (state.modal.type === "inspectionBulkUpdate") return renderInspectionBulkUpdateModal();
+  if (state.modal.type === "mobileInspectionRework") return renderMobileInspectionReworkModal();
   if (state.modal.type === "egrnOrder") return renderEgrnOrderModal();
   if (state.modal.type === "subtask") return renderSubtaskModal();
   if (state.modal.type === "followup") {
@@ -22413,11 +23563,14 @@ function renderInspectionBulkUpdateModal() {
         </select></label>
         <section class="inspection-bulk-section">
           <h3>Фактические параметры осмотра</h3>
-          <div class="form-grid inspection-bulk-fields">
-            <label>Дата и время посещения<input type="datetime-local" data-inspection-bulk-field="dateTime" data-task="${escapeHtml(task.id)}"></label>
-            <label>Адрес проведения осмотра<input type="text" data-inspection-bulk-field="address" data-task="${escapeHtml(task.id)}"></label>
-            <label>Исполнитель выезда<input type="text" data-inspection-bulk-field="executor" data-task="${escapeHtml(task.id)}"></label>
-          </div>
+          ${renderTaskFormGrid([
+            { label: "Дата и время посещения", value: "", type: "datetime-local", attrs: 'data-inspection-bulk-field="dateTime" data-task="' + escapeHtml(task.id) + '"' },
+            { label: "Адрес проведения осмотра", value: "", attrs: 'data-inspection-bulk-field="address" data-task="' + escapeHtml(task.id) + '"' },
+            ...renderInspectionExecutorAssignmentFields(task, null, {
+              bulk: true,
+              options: getInspectionCommonExecutorOptions(task, selectedCollaterals)
+            })
+          ], "task-form-grid compact inspection-actual-parameters-grid inspection-bulk-actual-parameters-grid")}
         </section>
         <section class="inspection-bulk-section">
           <h3>Резолюция по объектам</h3>
@@ -22451,8 +23604,32 @@ function submitInspectionBulkUpdate(taskId) {
   const read = (field) => document.querySelector(`[data-inspection-bulk-field="${field}"]`)?.value || "";
   const readFile = (field) => document.querySelector(`[data-inspection-bulk-file="${field}"]`)?.files?.[0]?.name || "";
   const markers = [...document.querySelectorAll('[data-inspection-bulk-field="markers"]:checked')].map((input) => input.value);
+  const task = getTask(taskId);
+  const selectedIds = getInspectionWorkspaceState(taskId).selectedIds;
+  const selectedCollaterals = selectedIds.map(getCollateral).filter(Boolean);
+  const executorSource = read("executorSource");
+  let executorAssignment = null;
+  if (executorSource === INSPECTION_EXECUTOR_MANUAL_VALUE) {
+    const name = read("executorName").trim();
+    const phone = read("executorPhone").trim();
+    if (Boolean(name) !== Boolean(phone)) {
+      addToast("Не удалось применить значения", "Для ручного назначения заполните и ФИО, и телефон исполнителя.", "warn");
+      return;
+    }
+    if (name && phone) executorAssignment = { mode: "manual", name, phone };
+  } else if (executorSource) {
+    const option = getInspectionCommonExecutorOptions(task, selectedCollaterals)
+      .find((item) => item.selectionKey === executorSource);
+    if (!option) {
+      addToast("Не удалось применить значения", "Выбранное значение недоступно для всех отмеченных объектов.", "warn");
+      return;
+    }
+    executorAssignment = option.source === "employee"
+      ? { mode: "employee", employeeKey: option.selectionKey, employeeName: option.name, employeeLogin: option.login, role: option.role, name: option.name, phone: option.phone || "" }
+      : { mode: "contact", contactKey: option.selectionKey, name: option.name, phone: option.phone || "" };
+  }
   const result = applyInspectionBulkUpdate(getTask(taskId), getInspectionWorkspaceState(taskId).selectedIds, {
-    dateTime: read("dateTime"), address: read("address"), executor: read("executor"),
+    dateTime: read("dateTime"), address: read("address"), executorAssignment,
     actFile: readFile("actFile"), technicalPlanFile: readFile("technicalPlanFile"),
     resolutionResult: read("resolutionResult"), resultComment: read("resultComment"), markers
   }, mode);
@@ -22481,24 +23658,59 @@ function applyInspectionBulkUpdate(task, collateralIds, fields, mode = "emptyOnl
   const activeById = new Map(getInspectionActiveCollaterals(task).map((item) => [item.id, item]));
   const selected = uniqueItems(collateralIds).map((id) => activeById.get(id)).filter(Boolean);
   if (!selected.length) return { updated: 0, error: "В выбранных объектах нет активных залогов этой задачи." };
-  const values = fields || {};
+  const incoming = fields || {};
+  const values = {
+    ...incoming,
+    executorAssignment: incoming.executorAssignment || (
+      String(incoming.executor || "").trim() || String(incoming.executorPhone || "").trim()
+        ? { mode: "manual", name: String(incoming.executor || "").trim(), phone: String(incoming.executorPhone || "").trim() }
+        : null
+    )
+  };
   const isSet = (value) => Array.isArray(value) ? value.length > 0 : String(value ?? "").trim() !== "";
-  const actualFields = ["dateTime", "address", "executor"];
+  const actualFields = ["dateTime", "address"];
   const fileFields = ["actFile", "technicalPlanFile"];
   const resultFields = ["resolutionResult", "resultComment"];
-  const hasInput = [...actualFields, ...fileFields, ...resultFields].some((field) => isSet(values[field])) || isSet(values.markers);
+  const executorAssignment = values.executorAssignment;
+  if (executorAssignment?.mode === "manual"
+    && Boolean(String(executorAssignment.name || "").trim()) !== Boolean(String(executorAssignment.phone || "").trim())) {
+    return { updated: 0, error: "Для ручного назначения заполните и ФИО, и телефон исполнителя." };
+  }
+  if (executorAssignment?.mode === "contact") {
+    if (!isMobileAssessorInspectionTask(task)) return { updated: 0, error: "Контакт клиента можно назначить исполнителем только для способа «Мобильный оценщик (МО)»." };
+    const unavailable = selected.find((collateral) => !getInspectionExecutorContactOptions(task, collateral)
+      .some((contact) => contact.selectionKey === executorAssignment.contactKey));
+    if (unavailable) return { updated: 0, error: "Выбранное контактное лицо недоступно для всех отмеченных объектов." };
+  }
+  if (executorAssignment?.mode === "employee") {
+    if (isMobileAssessorInspectionTask(task)) return { updated: 0, error: "Для Мобильного оценщика выберите контакт клиента или введите исполнителя вручную." };
+    const employeeAvailable = getInspectionCommonExecutorOptions(task, selected)
+      .some((employee) => employee.selectionKey === executorAssignment.employeeKey);
+    if (!employeeAvailable) return { updated: 0, error: "Выбранный сотрудник банка недоступен." };
+  }
+  const hasExecutorAssignment = executorAssignment?.mode === "contact"
+    ? Boolean(executorAssignment.contactKey)
+    : executorAssignment?.mode === "employee"
+      ? Boolean(executorAssignment.employeeKey && String(executorAssignment.name || "").trim())
+    : executorAssignment?.mode === "manual"
+      ? Boolean(String(executorAssignment.name || "").trim() && String(executorAssignment.phone || "").trim())
+      : false;
+  const hasInput = [...actualFields, ...fileFields, ...resultFields].some((field) => isSet(values[field]))
+    || isSet(values.markers) || hasExecutorAssignment;
   if (!hasInput) return { updated: 0, error: "Укажите хотя бы одно поле для заполнения." };
 
   const before = {
     inspectionActualByCollateral: clone(task.inspectionActualByCollateral || {}),
     inspectionPlanByCollateral: clone(task.inspectionPlanByCollateral || {}),
     inspectionResolutions: clone(task.inspectionResolutions || {}),
+    inspectionExecutorAssignments: clone(task.inspectionExecutorAssignments || {}),
+    hadInspectionExecutorAssignments: Object.prototype.hasOwnProperty.call(task, "inspectionExecutorAssignments"),
     fieldInspectionResults: task.fieldInspectionResults ? clone(task.fieldInspectionResults) : task.fieldInspectionResults,
     history: clone(task.history || [])
   };
   const changedIds = new Set();
   const labels = {
-    dateTime: "дата и время", address: "адрес", executor: "исполнитель",
+    dateTime: "дата и время", address: "адрес", executorAssignment: "исполнитель выезда",
     actFile: "акт выездного исполнителя", technicalPlanFile: "технический план объекта",
     resolutionResult: "результат", resultComment: "комментарий", markers: "маркеры проблемности"
   };
@@ -22533,6 +23745,11 @@ function applyInspectionBulkUpdate(task, collateralIds, fields, mode = "emptyOnl
     if (actualChanged) {
       task.inspectionActualByCollateral[id] = actual;
       task.inspectionPlanByCollateral[id] = plan;
+    }
+
+    if (hasExecutorAssignment && applyInspectionBulkExecutorAssignment(task, collateral, executorAssignment, mode)) {
+      changed = true;
+      changedFields.add("executorAssignment");
     }
 
     for (const field of fileFields) {
@@ -22583,7 +23800,7 @@ function applyInspectionBulkUpdate(task, collateralIds, fields, mode = "emptyOnl
   }
 
   if (!changedIds.size) return { updated: 0, fields: [] };
-  const orderedChangedFields = [...actualFields, ...fileFields, ...resultFields, "markers"].filter((field) => changedFields.has(field));
+  const orderedChangedFields = [...actualFields, "executorAssignment", ...fileFields, ...resultFields, "markers"].filter((field) => changedFields.has(field));
   addTaskHistoryEvent(task, {
     action: "Массовое заполнение данных осмотра",
     comment: `Обновлены поля: ${orderedChangedFields.map((field) => labels[field]).join(", ")} для ${changedIds.size} объектов.`
@@ -22592,11 +23809,60 @@ function applyInspectionBulkUpdate(task, collateralIds, fields, mode = "emptyOnl
     task.inspectionActualByCollateral = before.inspectionActualByCollateral;
     task.inspectionPlanByCollateral = before.inspectionPlanByCollateral;
     task.inspectionResolutions = before.inspectionResolutions;
+    if (before.hadInspectionExecutorAssignments) task.inspectionExecutorAssignments = before.inspectionExecutorAssignments;
+    else delete task.inspectionExecutorAssignments;
     task.fieldInspectionResults = before.fieldInspectionResults;
     task.history = before.history;
     return { updated: 0, error: "Не удалось сохранить изменения. Повторите попытку." };
   }
   return { updated: changedIds.size, fields: orderedChangedFields };
+}
+
+function applyInspectionBulkExecutorAssignment(task, collateral, incoming, mode) {
+  const collateralId = collateral?.id;
+  if (!task || !collateralId) return false;
+  if (!incoming) return false;
+  const current = getInspectionExecutorContact(task, collateral);
+  if (mode !== "replace" && current) return false;
+  let next;
+  if (incoming.mode === "contact" && isMobileAssessorInspectionTask(task)) {
+    const contact = getInspectionExecutorContactOptions(task, collateral)
+      .find((item) => item.selectionKey === incoming.contactKey);
+    if (!contact) return false;
+    next = {
+      mode: "contact",
+      contactKey: contact.selectionKey,
+      name: contact.name,
+      phone: contact.phone || ""
+    };
+  } else if (incoming.mode === "employee" && !isMobileAssessorInspectionTask(task)) {
+    const employee = getInspectionExecutorEmployeeOptions()
+      .find((item) => item.selectionKey === incoming.employeeKey);
+    if (!employee) return false;
+    next = {
+      mode: "employee",
+      employeeKey: employee.selectionKey,
+      employeeName: employee.name,
+      employeeLogin: employee.login,
+      role: employee.role,
+      name: employee.name,
+      phone: employee.phone || ""
+    };
+  } else if (incoming.mode === "manual") {
+    next = {
+      mode: "manual",
+      name: String(incoming.name || "").trim(),
+      phone: String(incoming.phone || "").trim()
+    };
+  } else {
+    return false;
+  }
+  if (!next.name || (next.mode === "manual" && !next.phone)) return false;
+  const previous = task.inspectionExecutorAssignments?.[collateralId];
+  if (previous && JSON.stringify(previous) === JSON.stringify(next)) return false;
+  task.inspectionExecutorAssignments = task.inspectionExecutorAssignments || {};
+  task.inspectionExecutorAssignments[collateralId] = next;
+  return true;
 }
 
 function updateInspectionWorkbenchFilters(taskId) {
@@ -22855,7 +24121,8 @@ function renderApplicationReturnModal() {
 function renderApplicationTaskCreateModal() {
   const application = getApplication(state.modal.applicationId);
   if (!canCreateTaskFromApplication(application)) return "";
-  const collaterals = getApplicationCollaterals(application);
+  const collaterals = getApplicationActiveCollaterals(application);
+  if (!collaterals.length) return `<div class="modal-backdrop"><section class="modal"><div class="modal-head"><h2>Создать задачу</h2></div><p>В заявке нет объектов, доступных для дальнейшей обработки.</p><div class="modal-actions"><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div></section></div>`;
   const selectedIds = new Set(state.modal.selectedCollateralIds || []);
   const selectedType = getUnifiedTaskType(state.modal.taskType || getApplicationInitialTaskType(getApplicationType(application), getApplicationSubtype(application)));
   const inspectionMethodField = isInspectionTaskType(selectedType)
@@ -22888,18 +24155,22 @@ function renderApplicationTaskCreateModal() {
   `;
 }
 
-function renderExcludeApplicationTasksModal() {
+function renderExcludeApplicationTaskModal() {
   const application = getApplication(state.modal.applicationId);
-  if (!application || !canVerifierWorkOnApplication(application)) return "";
-  const tasks = (state.modal.taskIds || []).map((id) => getTask(id)).filter(Boolean);
-  if (!tasks.length) return "";
+  const task = getTask(state.modal.taskId);
+  if (!canExcludeApplicationTask(application, task)) return "";
   return `
     <div class="modal-backdrop">
-      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="excludeApplicationTasksTitle">
-        <div class="modal-head"><h2 id="excludeApplicationTasksTitle">Исключить задачи из заявки?</h2></div>
-        <p>Будут исключены объекты залога из состава этих задач, задачи получат статус «Завершена», а событие будет записано в истории каждой задачи.</p>
-        <ul class="application-exclude-task-list">${tasks.map((task) => `<li>${escapeHtml(task.id)} · ${escapeHtml(getTaskDisplayType(task))}</li>`).join("")}</ul>
-        <div class="modal-actions"><button class="btn btn-secondary" data-action="close-modal">Отмена</button><button class="btn btn-primary" data-action="confirm-exclude-application-tasks" data-application="${escapeHtml(application.id)}">Исключить</button></div>
+      <section class="modal compact-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="excludeApplicationTaskTitle">
+        <div class="modal-head"><h2 id="excludeApplicationTaskTitle">Исключить задачу из дальнейшей обработки?</h2></div>
+        <div class="form-grid">
+          <label>Задача<input class="compact-confirm-value" value="${escapeHtml(`${task.id} · ${getTaskDisplayType(task)}`)}" readonly></label>
+        </div>
+        <label>Комментарий *<textarea id="applicationTaskExclusionComment" required maxlength="1000" placeholder="Укажите причину исключения"></textarea></label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-action="cancel-exclude-application-task">Отмена</button>
+          <button type="button" class="btn btn-primary" data-action="confirm-exclude-application-task" data-application="${escapeHtml(application.id)}" data-task="${escapeHtml(task.id)}">Сохранить</button>
+        </div>
       </section>
     </div>
   `;
@@ -22909,7 +24180,7 @@ function renderReassignModal() {
   const task = getTask(state.modal.taskId);
   if (!task) return "";
   const assignees = [...new Set([task.assignee, ...employees].filter(Boolean))];
-  const inspectionMethodField = isInspectionTaskType(task.type)
+  const inspectionMethodField = isInspectionWorkTaskType(task.type)
     ? renderInspectionVisitMethodField("reassignInspectionMethod", getInspectionVisitMethod(task), task)
     : "";
   return `
@@ -23116,9 +24387,27 @@ function removeInspectionContactRow(taskId, collateralId, index, contactId = "",
 
 function updateInspectionContactField(fieldEl) {
   const task = getTask(fieldEl.dataset.task);
-  const collateralId = fieldEl.dataset.collateral;
   const field = fieldEl.dataset.inspectionContactField;
-  if (!task || !collateralId || !field) return;
+  if (!task || !field) return;
+  const contactKey = fieldEl.dataset.contactKey;
+  if (contactKey && fieldEl.dataset.contactScope === "task-application") {
+    if (!["executorComment", "callDate"].includes(field)) return;
+    const hadOverrides = Object.prototype.hasOwnProperty.call(task, "inspectionApplicationContactOverrides");
+    const previousOverrides = hadOverrides ? clone(task.inspectionApplicationContactOverrides) : null;
+    const previousValue = task.inspectionApplicationContactOverrides?.[contactKey]?.[field] || "";
+    task.inspectionApplicationContactOverrides = task.inspectionApplicationContactOverrides || {};
+    task.inspectionApplicationContactOverrides[contactKey] = task.inspectionApplicationContactOverrides[contactKey] || {};
+    task.inspectionApplicationContactOverrides[contactKey][field] = fieldEl.value;
+    if (!persistTaskState()) {
+      if (hadOverrides) task.inspectionApplicationContactOverrides = previousOverrides;
+      else delete task.inspectionApplicationContactOverrides;
+      fieldEl.value = previousValue;
+      addToast("Изменение не сохранено", "Состояние восстановлено. Проверьте доступность локального хранилища и повторите попытку.", "warn");
+    }
+    return;
+  }
+  const collateralId = fieldEl.dataset.collateral;
+  if (!collateralId) return;
   const contactId = fieldEl.dataset.contactId;
   if (fieldEl.dataset.contactScope === "task" && contactId) {
     const row = (task.inspectionTaskContacts || []).find((item) => item.id === contactId);
@@ -23135,7 +24424,6 @@ function updateInspectionContactField(fieldEl) {
     persistTaskState();
     return;
   }
-  const contactKey = fieldEl.dataset.contactKey;
   if (contactKey) {
     if (field === "applyBinding") {
       task.inspectionContactBindings = task.inspectionContactBindings || {};
@@ -23226,17 +24514,35 @@ function updateCollateralMonitoringField(fieldEl) {
 function createTask(payload) {
   const createdAt = payload.createdAt || formatTaskHistoryDate(new Date());
   const taskType = getUnifiedTaskType(payload.type);
-  const id = getNextMonthlyTaskNumber(taskType, state.data.tasks, createdAt);
   const collateral = getCollateral(payload.collateralId);
   const collaterals = (payload.collateralIds?.length ? payload.collateralIds : [payload.collateralId]).map(getCollateral).filter(Boolean);
-  const shouldUseCollateralContract = !payload.contractId && !payload.contractNumber;
-  const contract = getContract(payload.contractId) || getContractByNumber(payload.contractNumber) || (shouldUseCollateralContract ? getContract(collaterals[0]?.contractIds?.[0] || collateral?.contractIds?.[0]) : null);
+  const parentApplication = (payload.applicationId && typeof getApplication === "function" ? getApplication(payload.applicationId) : null)
+    || getApplicationByNumber(payload.applicationNumber);
+  const blockedCollateral = parentApplication && collaterals.find((item) => isApplicationCollateralExcluded(parentApplication, item.id));
+  if (blockedCollateral) {
+    addToast("Задача не создана", `Объект ${getCollateralObjectIdentifier(blockedCollateral) || blockedCollateral.id} исключен из дальнейшей обработки по заявке.`, "warn");
+    return null;
+  }
+  const id = getNextMonthlyTaskNumber(taskType, state.data.tasks, createdAt);
+  const applicationDealsSnapshot = createTaskApplicationDealsSnapshot(parentApplication, collaterals);
+  const hasExplicitDealScope = applicationDealsSnapshot !== null;
+  const taskDealRows = applicationDealsSnapshot || [];
+  const primaryTaskDeal = taskDealRows[0] || null;
+  const scopedContract = primaryTaskDeal && (getContract(primaryTaskDeal.contractId) || getContractByNumber(primaryTaskDeal.contractNumber));
+  const shouldUseCollateralContract = !hasExplicitDealScope && !payload.contractId && !payload.contractNumber;
+  const requestedContract = getContract(payload.contractId) || getContractByNumber(payload.contractNumber);
+  const contract = hasExplicitDealScope
+    ? (taskDealRows.some((row) => row.contractId === requestedContract?.id || getContractByNumber(row.contractNumber)?.id === requestedContract?.id) ? requestedContract : scopedContract)
+    : requestedContract || (shouldUseCollateralContract ? getContract(collaterals[0]?.contractIds?.[0] || collateral?.contractIds?.[0]) : null);
   const application = ensureTaskApplication(payload, id, contract, collaterals, createdAt);
   const dealClientName = payload.dealClientName || application?.clientName || application?.participantName || contract?.clientName || collateral?.clientName || "";
   const dealClientInn = payload.dealClientInn || payload.participantInn || application?.participantInn || contract?.inn || collateral?.clientId || "";
-  const dealProduct = normalizeApplicationDealProduct(payload.dealProduct || application?.product, contract?.product);
-  const dealLimit = parseNumericInput(payload.dealLimit ?? application?.limit ?? contract?.limit ?? 0);
-  const dealCurrency = payload.dealCurrency ?? application?.currency ?? contract?.currency ?? "RUB";
+  const scopedProduct = normalizeApplicationDealProducts(taskDealRows.map((row) => row.product)).join(", ");
+  const scopedLimit = taskDealRows.reduce((sum, row) => sum + parseNumericInput(row.limit), 0);
+  const scopedCurrency = uniqueItems(taskDealRows.map((row) => row.currency).filter(Boolean));
+  const dealProduct = normalizeApplicationDealProduct(hasExplicitDealScope ? scopedProduct : payload.dealProduct || application?.product, contract?.product);
+  const dealLimit = parseNumericInput(hasExplicitDealScope ? scopedLimit : payload.dealLimit ?? application?.limit ?? contract?.limit ?? 0);
+  const dealCurrency = hasExplicitDealScope ? (scopedCurrency.length === 1 ? scopedCurrency[0] : scopedCurrency.join(", ")) : payload.dealCurrency ?? application?.currency ?? contract?.currency ?? "RUB";
   const createdFromApplicationAutomatically = payload.createdFromApplicationAutomatically === true;
   const assignmentComment = createdFromApplicationAutomatically
     ? getApplicationRequestComment(application)
@@ -23261,7 +24567,7 @@ function createTask(payload) {
     participantName: payload.participantName || application?.participantName || contract?.clientName || collateral?.clientName || "",
     participantInn: payload.participantInn || dealClientInn,
     contractId: contract?.id || "",
-    contractNumber: payload.contractNumber || contract?.number || application?.contractNumber || "",
+    contractNumber: hasExplicitDealScope ? contract?.number || "" : payload.contractNumber || contract?.number || application?.contractNumber || "",
     client: contract?.clientName || dealClientName || collateral?.clientName || "Клиент не указан",
     assignee: payload.assignee || employees[0],
     status: "Назначена",
@@ -23278,6 +24584,7 @@ function createTask(payload) {
     documents: payload.documents || [],
     history: [{ date: createdAt, user: historyUser, action: "Создание задачи", status: "Назначена", oldValue: "-", newValue: "Назначена", comment: historyComment }]
   };
+  if (hasExplicitDealScope) task.applicationDealsSnapshot = applicationDealsSnapshot;
   if (payload.inspectionFormat) task.inspectionFormat = payload.inspectionFormat;
   const selectedInspectionMethod = normalizeInspectionVisitMethodForTask(task, payload.inspectionVisitMethod || "");
   if (selectedInspectionMethod) task.inspectionVisitMethod = selectedInspectionMethod;
@@ -23356,8 +24663,10 @@ document.addEventListener("click", (event) => {
   if (action === "submit-application-return") submitApplicationReturn(actionEl.dataset.application || "");
   if (action === "open-application-task-create") openApplicationTaskCreate(actionEl.dataset.application || "");
   if (action === "submit-application-task-create") submitApplicationTaskCreate(actionEl.dataset.application || "");
-  if (action === "open-exclude-application-tasks") openExcludeApplicationTasks(actionEl.dataset.application || "");
-  if (action === "confirm-exclude-application-tasks") excludeApplicationTasks(actionEl.dataset.application || "");
+  if (action === "submit-application-collateral-exclusion") submitApplicationCollateralExclusion();
+  if (action === "cancel-application-collateral-exclusion") state.modal = null;
+  if (action === "cancel-exclude-application-task") state.modal = null;
+  if (action === "confirm-exclude-application-task") excludeApplicationTask(actionEl.dataset.application || "", actionEl.dataset.task || "");
   if (action === "generate-application-conclusion") generateApplicationConclusion(actionEl.dataset.application || "");
   if (action === "open-delete-application") openApplicationDeleteConfirmation(actionEl.dataset.application || "");
   if (action === "confirm-delete-application") confirmApplicationDelete(actionEl.dataset.application || "");
@@ -23466,6 +24775,14 @@ document.addEventListener("click", (event) => {
     }
   }
   if (action === "open-inspection-bulk-update") openInspectionBulkUpdate(actionEl.dataset.task);
+  if (action === "send-inspection-selected") {
+    const workspace = getInspectionWorkspaceState(actionEl.dataset.task);
+    sendInspectionRequests(actionEl.dataset.task, workspace.selectedIds);
+  }
+  if (action === "send-mobile-inspection-object") launchFieldInspection(actionEl.dataset.task, actionEl.dataset.collateral);
+  if (action === "accept-mobile-inspection-result") acceptMobileInspectionResult(actionEl.dataset.task, actionEl.dataset.collateral);
+  if (action === "open-mobile-inspection-rework") openMobileInspectionRework(actionEl.dataset.task, actionEl.dataset.collateral);
+  if (action === "submit-mobile-inspection-rework") submitMobileInspectionRework(actionEl.dataset.task, actionEl.dataset.collateral);
   if (action === "submit-inspection-bulk-update") {
     event.preventDefault();
     submitInspectionBulkUpdate(actionEl.dataset.task);
@@ -23481,7 +24798,7 @@ document.addEventListener("click", (event) => {
   if (action === "select-task-collateral") {
     const task = getTask(actionEl.dataset.task);
     const collateralId = actionEl.dataset.collateral;
-    if (task && getTaskCollaterals(task).some((collateral) => collateral.id === collateralId) && !isTaskCollateralExcluded(task, collateralId)) {
+    if (task && getTaskCollaterals(task).some((collateral) => collateral.id === collateralId) && !isTaskCollateralExcludedFromActiveWork(task, collateralId)) {
       state.taskActiveCollateral[task.id] = collateralId;
     }
   }
@@ -23576,6 +24893,8 @@ document.addEventListener("click", (event) => {
   if (action === "remove-new-collateral-pledgor") removeNewCollateralPledgorRow(Number(actionEl.dataset.index));
   if (action === "add-new-collateral-pledge-contract") addNewCollateralPledgeContractRow();
   if (action === "remove-new-collateral-pledge-contract") removeNewCollateralPledgeContractRow(Number(actionEl.dataset.index));
+  if (action === "submit-pledge-contract-deactivation") submitPledgeContractDeactivation();
+  if (action === "cancel-pledge-contract-deactivation") cancelPledgeContractDeactivation();
   if (action === "submit-collateral-picker") submitCollateralPicker();
   if (action === "submit-new-collateral") submitNewCollateral();
   if (action === "add-application-deal") addApplicationDealRow();
@@ -23723,6 +25042,11 @@ document.addEventListener("input", (event) => {
     updateInspectionPlanField(inspectionPlanField);
     return;
   }
+  const inspectionExecutorAssignmentField = event.target.closest("[data-inspection-executor-assignment-field]");
+  if (inspectionExecutorAssignmentField && inspectionExecutorAssignmentField.tagName !== "SELECT") {
+    updateInspectionExecutorAssignmentField(inspectionExecutorAssignmentField);
+    return;
+  }
   const inspectionActualField = event.target.closest("[data-inspection-actual-field]");
   if (inspectionActualField && inspectionActualField.tagName !== "SELECT") {
     updateInspectionActualField(inspectionActualField);
@@ -23852,6 +25176,12 @@ document.addEventListener("input", (event) => {
 });
 
 document.addEventListener("toggle", (event) => {
+  const inspectionChecklist = event.target.closest?.("[data-inspection-checklist-details]");
+  if (inspectionChecklist) {
+    state.inspectionChecklistExpanded ||= {};
+    state.inspectionChecklistExpanded[inspectionChecklist.dataset.checklistKey] = inspectionChecklist.open;
+    return;
+  }
   const applicationPledgePicker = event.target.closest?.("[data-application-pledge-contract-picker]");
   if (applicationPledgePicker) {
     if (applicationPledgePicker.open) positionApplicationPledgeContractPicker(applicationPledgePicker);
@@ -23876,6 +25206,17 @@ window.addEventListener("resize", () => {
 });
 
 document.addEventListener("change", (event) => {
+  if (event.target.matches("[data-inspection-photo-checked]")) {
+    updateInspectionPhotoVerification(event.target);
+    return;
+  }
+  if (event.target.matches("#newTaskDealClientName, #newTaskDealClientInn")) {
+    const field = event.target.dataset.newTaskField;
+    if (field) state.newTask[field] = event.target.value;
+    syncNewTaskContext(field);
+    render();
+    return;
+  }
   const inspectionWorkspaceFilter = event.target.closest("[data-inspection-work-filter]");
   if (inspectionWorkspaceFilter) {
     updateInspectionWorkbenchFilters(inspectionWorkspaceFilter.dataset.task);
@@ -23884,6 +25225,12 @@ document.addEventListener("change", (event) => {
   const inspectionWorkspaceSelection = event.target.closest("[data-inspection-work-select-visible], [data-inspection-work-select]");
   if (inspectionWorkspaceSelection) {
     updateInspectionWorkbenchSelection(inspectionWorkspaceSelection);
+    return;
+  }
+  const inspectionExecutorSource = event.target.closest('[data-inspection-executor-assignment-field="source"], [data-inspection-bulk-field="executorSource"]');
+  if (inspectionExecutorSource) {
+    updateInspectionExecutorAssignmentField(inspectionExecutorSource);
+    if (!inspectionExecutorSource.dataset.inspectionBulkField) render();
     return;
   }
   if (event.target.matches("[data-application-final-date]")) {
@@ -23908,14 +25255,10 @@ document.addEventListener("change", (event) => {
     state.modal.selectedCollateralIds = [...selected];
     return;
   }
-  if (event.target.matches("[data-application-task-exclusion-select]")) {
-    const applicationId = event.target.dataset.application;
-    const taskId = event.target.dataset.task;
-    const selected = new Set(state.applicationTaskExclusionSelection?.[applicationId] || []);
-    if (event.target.checked) selected.add(taskId);
-    else selected.delete(taskId);
-    state.applicationTaskExclusionSelection ||= {};
-    state.applicationTaskExclusionSelection[applicationId] = [...selected];
+  if (event.target.matches("[data-application-task-exclusion]")) {
+    if (event.target.checked) {
+      openExcludeApplicationTask(event.target.dataset.application || "", event.target.dataset.task || "");
+    }
     render();
     return;
   }
@@ -24086,7 +25429,7 @@ document.addEventListener("change", (event) => {
   }
   const taskCollateralExcluded = event.target.closest("[data-task-collateral-excluded]");
   if (taskCollateralExcluded) {
-    updateTaskCollateralExcluded(taskCollateralExcluded);
+    openApplicationCollateralExclusion(taskCollateralExcluded);
     render();
     return;
   }
@@ -24232,8 +25575,12 @@ document.addEventListener("change", (event) => {
     state.roleId = event.target.value;
     rememberSelectedRole(state.roleId);
     const role = getRole();
-    state.taskRegistryTab = "mine";
-    window.location.hash = getDefaultRouteForRole(role);
+    const currentRoute = getRoute();
+    const nextRoute = getRouteAfterRoleChange(role, currentRoute);
+    if (nextRoute !== currentRoute) {
+      state.taskRegistryTab = "mine";
+      window.location.hash = nextRoute;
+    }
     render();
   }
   if (event.target.matches("[data-filter-scope]")) {
@@ -24394,7 +25741,7 @@ function initializeTaskHistoryControlBaselines(root = app) {
 function getTaskHistoryControlLabel(fieldEl) {
   const contactFieldLabels = {
     role: "Роль",
-    name: "ФИО / наименование",
+    name: "ФИО",
     phone: "Телефон контактного лица",
     applyBinding: "Применяется к",
     initiatorComment: "Комментарий инициатора",
@@ -24615,7 +25962,7 @@ function submitApplicationReturnResponse(taskId) {
 function completeTask(taskId) {
   const task = getTask(taskId);
   if (!task || isTaskClosed(task) || !canCompleteTask(task)) return;
-  if (isInspectionTaskType(task.type)) {
+  if (isInspectionWorkTaskType(task.type)) {
     const validation = getInspectionResultCompletionIssues(task);
     if (validation.missingResults.length || validation.missingExceptions.length) {
       const details = [
@@ -24626,7 +25973,7 @@ function completeTask(taskId) {
       return;
     }
   }
-  if (isInspectionCardTaskType(task.type) && !isDocumentaryInspectionTask(task)) {
+  if (isInspectionWorkTaskType(task.type) && !isDocumentaryInspectionTask(task)) {
     const missingComments = getInspectionChecklistMissingComments(task);
     if (missingComments.length) {
       addToast("Заполните комментарии чек-листа", `Комментарий обязателен для отрицательных результатов: ${missingComments.slice(0, 3).join("; ")}${missingComments.length > 3 ? ` и еще ${missingComments.length - 3}` : ""}.`, "warn");
@@ -24793,9 +26140,9 @@ function submitFollowup() {
   const parent = getTask(state.modal.parentTaskId);
   if (!parent || isTaskClosed(parent)) return;
   const applicationNumber = getTaskApplicationNumber(parent);
-  const collaterals = getTaskCollaterals(parent);
+  const collaterals = getTaskCollaterals(parent).filter((item) => !isTaskCollateralExcludedFromActiveWork(parent, item.id));
   const collateralIds = collaterals.map((item) => item.id);
-  const primaryCollateralId = parent.collateralId || collateralIds[0] || "";
+  const primaryCollateralId = collateralIds.includes(parent.collateralId) ? parent.collateralId : collateralIds[0] || "";
   const needsInspectionMethod = isInspectionTaskType(state.modal.taskType) && isValuationTaskType(parent.type);
   const selectedInspectionMethod = needsInspectionMethod
     ? normalizeInspectionVisitMethod(document.getElementById("followupInspectionMethod")?.value || "")
@@ -24835,6 +26182,7 @@ function submitFollowup() {
     source: "Маршрут",
     parentTaskId: parent?.id
   });
+  if (!task) return;
   if (parent) {
     addTaskHistoryEvent(parent, {
       action: "Создана связанная задача",
@@ -25681,6 +27029,21 @@ function createDraftCollateralFromForm() {
     reason: "Данные обновлены из формы заявки",
     source: "АРМ"
   };
+  const priorActivePledgeKeys = new Set(getCollateralPledgeContractEntries(editingCollateral)
+    .filter((item) => item.status !== "Неактивен")
+    .map((item) => `${item.number.toLocaleLowerCase("ru-RU")}\u0000${item.date}`));
+  const contractDeactivationHistory = pledgeContracts
+    .filter((item) => item.status === "Неактивен" && item.deactivatedAt
+      && priorActivePledgeKeys.has(`${String(item.originalNumber || item.number || "").toLocaleLowerCase("ru-RU")}\u0000${item.originalDate || item.date || ""}`))
+    .map((item) => ({
+      date: item.deactivatedAt,
+      user: item.deactivatedBy || getRole().user,
+      field: "Статус договора залога",
+      oldValue: "Активен",
+      newValue: "Неактивен",
+      reason: item.deactivationComment || "Связь с договором залога деактивирована",
+      source: "АРМ"
+    }));
   return {
     ...editingCollateral,
     ...createdCollateral,
@@ -25711,7 +27074,7 @@ function createDraftCollateralFromForm() {
     evaluations: editingCollateral.evaluations || [],
     encumbrances: editingCollateral.encumbrances || [],
     risks: editingCollateral.risks || [],
-    history: [editHistory, ...(editingCollateral.history || [])],
+    history: [...contractDeactivationHistory, editHistory, ...(editingCollateral.history || [])],
     externalData: updatedExternalData,
     history: shouldRecheckIdentifier
       ? [{
@@ -25722,8 +27085,8 @@ function createDraftCollateralFromForm() {
           newValue: naturalIdentifier,
           reason: `Запущена повторная проверка через ${recheckRequest.source}`,
           source: recheckRequest.source
-        }, editHistory, ...(editingCollateral.history || [])]
-      : [editHistory, ...(editingCollateral.history || [])],
+        }, ...contractDeactivationHistory, editHistory, ...(editingCollateral.history || [])]
+      : [...contractDeactivationHistory, editHistory, ...(editingCollateral.history || [])],
     source: editingCollateral.source,
     responsible: editingCollateral.responsible,
     initiator: editingCollateral.initiator
@@ -25852,15 +27215,17 @@ function showApplicationValidationToast(missing = []) {
 }
 
 function createInitialTaskForApplication(application, collateralIds, contracts = [], deals = [], taskCreatedAt = formatTaskHistoryDate(new Date())) {
-  const ids = uniqueItems(collateralIds || []).filter((id) => getCollateral(id));
+  const ids = uniqueItems(collateralIds || []).filter((id) => getCollateral(id) && !isApplicationCollateralExcluded(application, id));
   if (!application || !ids.length) return null;
   const taskType = getApplicationInitialTaskType(application.applicationType, application.applicationSubtype);
   const primaryCollateral = getCollateral(ids[0]);
-  const primaryDeal = deals[0] || {};
+  const explicitDealScope = hasExplicitApplicationDealRows(application);
+  const applicationDeals = deals;
+  const primaryDeal = applicationDeals[0] || {};
   const contract = getContract(primaryDeal.contractId)
     || getContractByNumber(primaryDeal.contractNumber)
     || contracts[0]
-    || getContract(primaryCollateral?.contractIds?.[0]);
+    || (!explicitDealScope ? getContract(primaryCollateral?.contractIds?.[0]) : null);
   const createdAt = taskCreatedAt;
   return createTask({
     type: taskType,
@@ -25868,16 +27233,16 @@ function createInitialTaskForApplication(application, collateralIds, contracts =
     collateralId: ids[0],
     collateralIds: ids,
     applicationNumber: application.number,
-    contractId: primaryDeal.contractId || contract?.id || application.contractId || "",
-    contractNumber: primaryDeal.contractNumber || application.contractNumber || contract?.number || "",
+    contractId: primaryDeal.contractId || contract?.id || (explicitDealScope ? "" : application.contractId || ""),
+    contractNumber: primaryDeal.contractNumber || (explicitDealScope ? "" : application.contractNumber || contract?.number || ""),
     contractDate: primaryDeal.contractDate || contract?.startDate || application.contractDate || "",
     dealClientName: application.clientName || application.participantName,
     dealClientInn: application.participantInn || application.inn,
-    dealProduct: normalizeApplicationDealProduct(primaryDeal.product || application.product, contract?.product),
-    dealLimit: primaryDeal.limit || application.limit || contract?.limit || "",
+    dealProduct: normalizeApplicationDealProduct(primaryDeal.product || (explicitDealScope ? "" : application.product), contract?.product),
+    dealLimit: primaryDeal.limit || (explicitDealScope ? "" : application.limit || contract?.limit || ""),
     dealCurrency: Object.hasOwn(primaryDeal, "currency")
       ? primaryDeal.currency
-      : application.currency || contract?.currency || "RUB",
+      : explicitDealScope ? "" : application.currency || contract?.currency || "RUB",
     participantName: application.participantName || application.clientName,
     participantInn: application.participantInn || application.inn,
     applicationSource: application.source || "Ручное создание",
@@ -25932,7 +27297,7 @@ function buildApplicationFromForm(status, existingApplication = null) {
   const creditCurrency = document.getElementById("newTaskCreditCurrency")?.value ?? state.newTask.creditCurrency ?? "";
   const creditTermMonthsRaw = document.getElementById("newTaskCreditTermMonths")?.value ?? state.newTask.creditTermMonths ?? "";
   const totalDebtRaw = document.getElementById("newTaskTotalDebt")?.value ?? state.newTask.totalDebt ?? "";
-  const verifier = document.getElementById("newTaskVerifier")?.value ?? state.newTask.verifier ?? "";
+  const verifier = existingApplication?.verifier || "";
   const creditAmount = String(creditAmountRaw).trim() ? parseNumericInput(creditAmountRaw) : "";
   const creditTermMonths = String(creditTermMonthsRaw).trim() ? Number.parseInt(creditTermMonthsRaw, 10) || "" : "";
   const totalDebt = String(totalDebtRaw).trim() ? parseNumericInput(totalDebtRaw) : "";
@@ -25940,6 +27305,7 @@ function buildApplicationFromForm(status, existingApplication = null) {
   const selected = uniqueItems((state.newTask.selectedCollateralIds || []).filter((id) => getCollateral(id)));
   const pledgeContractOptions = getApplicationPledgeContractOptions(selected.map(getCollateral).filter(Boolean));
   const deals = normalizeApplicationDealsForSave(getDraftApplicationDeals(), clientName, clientInn, pledgeContractOptions, selected);
+  const hasKnownCreditContract = deals.some((row) => row.contractId || row.contractNumber);
   if (status !== "Черновик" && showApplicationValidationToast(getApplicationParameterValidation({ applicationNumber, applicationType, applicationSubtype, applicationPurpose, totalDebt, initiator, initiatorSegment, clientName, clientInn, status, comment }, selected))) return null;
   const contracts = uniqueItems(deals.map((row) => row.contractId).filter(Boolean)).map(getContract).filter(Boolean);
   const products = uniqueItems(deals.map((row) => row.product));
@@ -25978,9 +27344,10 @@ function buildApplicationFromForm(status, existingApplication = null) {
       product: products[0] || "",
       products,
       limit,
-      currency: currencies[0] || state.newTask.dealCurrency || "",
+      currency: currencies[0] || (hasKnownCreditContract ? "" : state.newTask.dealCurrency || (status === "Черновик" ? "" : "RUB")),
       status,
       decisionStatus: status === "Черновик" ? "Черновик сохранен" : "Заявка зарегистрирована",
+      dealScopeExplicit: true,
       contractId: contracts[0]?.id || "",
       contractIds: contracts.map((item) => item.id),
       contractNumber: contractNumbers,
@@ -26161,7 +27528,7 @@ function submitApplicationReturn(applicationId) {
 function openApplicationTaskCreate(applicationId) {
   const application = getApplication(applicationId);
   if (!canCreateTaskFromApplication(application)) return;
-  const collaterals = getApplicationCollaterals(application);
+  const collaterals = getApplicationActiveCollaterals(application);
   if (!collaterals.length) {
     addToast("Нет объектов залога", "Добавьте объекты в заявку перед созданием задачи.", "warn");
     return;
@@ -26183,7 +27550,7 @@ function submitApplicationTaskCreate(applicationId) {
     || state.modal.applicationId !== application.id) return;
   const taskType = getUnifiedTaskType(document.getElementById("applicationTaskType")?.value || state.modal.taskType || "");
   const selectedIds = uniqueItems(state.modal.selectedCollateralIds || []);
-  const allowedIds = new Set(getApplicationCollaterals(application).map((collateral) => collateral.id));
+  const allowedIds = new Set(getApplicationActiveCollaterals(application).map((collateral) => collateral.id));
   if (!taskTypes.includes(taskType)) {
     addToast("Выберите тип задачи", "Тип задачи должен быть из списка.", "warn");
     return;
@@ -26200,6 +27567,15 @@ function submitApplicationTaskCreate(applicationId) {
     return;
   }
   const selectedCollaterals = selectedIds.map(getCollateral).filter(Boolean);
+  const explicitDealScope = hasExplicitApplicationDealRows(application);
+  const applicationDeals = explicitDealScope ? getApplicationDealRows(application) : [];
+  const includedContracts = explicitDealScope ? getApplicationContracts(application) : [];
+  const primaryDeal = applicationDeals[0] || null;
+  const primaryContract = explicitDealScope
+    ? getContract(primaryDeal?.contractId) || getContractByNumber(primaryDeal?.contractNumber) || includedContracts[0] || null
+    : null;
+  const dealCurrencies = uniqueItems(applicationDeals.map((row) => row.currency).filter(Boolean));
+  const dealLimit = applicationDeals.reduce((sum, row) => sum + parseNumericInput(row.limit), 0);
   const taskComment = document.getElementById("applicationTaskComment")?.value.trim() || "";
   const taskCreatedAt = formatTaskHistoryDate();
   let createdTask = null;
@@ -26210,13 +27586,15 @@ function submitApplicationTaskCreate(applicationId) {
       collateralId: selectedIds[0],
       collateralIds: selectedIds,
       applicationNumber: application.number,
-      contractId: application.contractId || "",
-      contractNumber: application.contractNumber || "",
+      contractId: explicitDealScope ? primaryContract?.id || "" : application.contractId || "",
+      contractNumber: explicitDealScope ? primaryDeal?.contractNumber || primaryContract?.number || "" : application.contractNumber || "",
       dealClientName: getApplicationClientName(application),
       dealClientInn: getApplicationInn(application),
-      dealProduct: getApplicationProductSummary(application),
-      dealLimit: application.limit || 0,
-      dealCurrency: application.currency || "RUB",
+      dealProduct: explicitDealScope ? getApplicationProductSummary(application) : application.product || "",
+      dealLimit: explicitDealScope ? dealLimit : application.limit || 0,
+      dealCurrency: explicitDealScope
+        ? dealCurrencies.length === 1 ? dealCurrencies[0] : dealCurrencies.join(", ")
+        : application.currency || "RUB",
       participantName: application.participantName || getApplicationClientName(application),
       participantInn: application.participantInn || getApplicationInn(application),
       applicationSource: application.source || "Заявка",
@@ -26245,77 +27623,88 @@ function submitApplicationTaskCreate(applicationId) {
     return;
   }
   state.taskActiveCollateral[createdTask.id] = selectedIds[0];
-  state.applicationTaskExclusionSelection[application.id] = [];
   state.modal = null;
   addToast("Задача создана", `${createdTask.id} · ${taskType}. Объекты остались в заявке.`, "ok");
 }
 
-function openExcludeApplicationTasks(applicationId) {
-  const application = getApplication(applicationId);
-  if (!canVerifierWorkOnApplication(application) || getApplicationRegistryStatus(application.status) !== "В работе") return;
-  const selectedIds = state.applicationTaskExclusionSelection?.[application.id] || [];
-  const openIds = getApplicationTasks(application).filter((task) => selectedIds.includes(task.id) && !isTaskClosed(task)).map((task) => task.id);
-  if (!openIds.length) return;
-  state.modal = { type: "excludeApplicationTasks", applicationId: application.id, taskIds: openIds };
+function canExcludeApplicationTask(application, task) {
+  return Boolean(application && task
+    && canVerifierWorkOnApplication(application)
+    && getApplicationRegistryStatus(application.status) === "В работе"
+    && getApplicationTasks(application).some((item) => item.id === task.id)
+    && !isTaskClosed(task)
+    && !task.excludedFromFurtherProcessing
+    && !task.excludedFromApplication);
 }
 
-function excludeApplicationTasks(applicationId) {
+function openExcludeApplicationTask(applicationId, taskId) {
   const application = getApplication(applicationId);
-  if (!canVerifierWorkOnApplication(application) || getApplicationRegistryStatus(application.status) !== "В работе"
-    || state.modal?.type !== "excludeApplicationTasks" || state.modal.applicationId !== application.id) return;
-  const selectedIds = uniqueItems(state.modal.taskIds || []);
-  const tasks = getApplicationTasks(application);
-  const selectedTasks = selectedIds.map((id) => tasks.find((task) => task.id === id)).filter(Boolean);
-  if (!selectedTasks.length || selectedTasks.length !== selectedIds.length || selectedTasks.some(isTaskClosed)) {
-    addToast("Задачи не исключены", "Состав связанных задач изменился. Обновите карточку и повторите действие.", "warn");
+  const task = getTask(taskId);
+  if (!canExcludeApplicationTask(application, task)) return;
+  state.modal = { type: "excludeApplicationTask", applicationId: application.id, taskId: task.id };
+}
+
+function excludeApplicationTask(applicationId, taskId) {
+  const application = getApplication(applicationId);
+  const task = getTask(taskId);
+  if (state.modal?.type !== "excludeApplicationTask" || state.modal.applicationId !== applicationId
+    || state.modal.taskId !== taskId || !canExcludeApplicationTask(application, task)) {
+    addToast("Задача не исключена", "Заявка или задача уже недоступна для исключения.", "warn");
     state.modal = null;
     return;
   }
+  const comment = document.getElementById("applicationTaskExclusionComment")?.value.trim() || "";
+  if (!comment) {
+    addToast("Укажите комментарий", "Комментарий к исключению задачи обязателен.", "warn");
+    document.getElementById("applicationTaskExclusionComment")?.focus();
+    return;
+  }
   const timestamp = formatTaskHistoryDate();
-  const collateralIds = uniqueItems(selectedTasks.flatMap(getTaskCollateralIds));
+  const user = getRole().user;
+  const previousStatus = task.status;
+  const collateralIds = getTaskCollateralIds(task);
+  const detail = `Задача ${task.id} · ${getTaskDisplayType(task)}. Комментарий: ${comment}`;
   const persisted = persistApplicationMutation(() => {
-    for (const task of selectedTasks) {
-      const previousStatus = task.status;
-      const taskCollateralIds = getTaskCollateralIds(task);
-      task.excludedCollateralIds = uniqueItems([...(task.excludedCollateralIds || []), ...taskCollateralIds]);
-      task.excludedFromApplication = true;
-      task.excludedFromApplicationAt = timestamp;
-      task.excludedFromApplicationBy = getRole().user;
-      task.status = "Завершена";
-      task.completedAt = timestamp;
-      addTaskHistoryEvent(task, {
-        date: timestamp,
-        action: "Исключение задачи из заявки",
-        oldValue: previousStatus,
-        newValue: "Завершена",
-        status: "Завершена",
-        comment: `Задача исключена верификатором из заявки ${application.number || application.id}. Объекты залога исключены: ${taskCollateralIds.join(", ") || "нет"}.`
-      }, { persist: false });
-    }
+    task.excludedCollateralIds = uniqueItems([...(task.excludedCollateralIds || []), ...collateralIds]);
+    task.excludedFromFurtherProcessing = true;
+    task.exclusionComment = comment;
+    task.excludedFromFurtherProcessingAt = timestamp;
+    task.excludedFromFurtherProcessingBy = user;
+    task.status = "Завершена";
+    task.completedAt = timestamp;
     application.excludedCollateralIds = uniqueItems([...(application.excludedCollateralIds || []), ...collateralIds]);
-    const remainingOpenTasks = getApplicationTasks(application).filter((task) => !isTaskClosed(task));
+    addTaskHistoryEvent(task, {
+      date: timestamp,
+      user,
+      action: "Исключение задачи из дальнейшей обработки",
+      oldValue: previousStatus,
+      newValue: "Завершена",
+      status: "Завершена",
+      comment: `${detail} Объекты залога исключены: ${collateralIds.join(", ") || "нет"}.`
+    }, { persist: false });
+    const remainingOpenTasks = getApplicationTasks(application).filter((item) => !isTaskClosed(item));
     if (remainingOpenTasks.length === 0) {
       application.status = "Завершена";
       application.decisionStatus = "Работа по заявке завершена";
     }
     addApplicationHistoryEvent(application, {
       date: timestamp,
-      action: "Исключение связанных задач",
-      oldValue: selectedIds.join(", "),
-      newValue: "Завершена",
+      user,
+      action: "Исключение задачи из дальнейшей обработки",
+      oldValue: previousStatus,
+      newValue: `Задача ${task.id} исключена из дальнейшей обработки`,
       status: application.status,
-      comment: `Исключены задачи: ${selectedIds.join(", ")}. Объекты залога: ${collateralIds.join(", ") || "нет"}.${remainingOpenTasks.length ? "" : " Незавершенных задач не осталось; заявка завершена."}`
+      comment: `${detail} Объекты залога: ${collateralIds.join(", ") || "нет"}.${remainingOpenTasks.length ? "" : " Незавершенных задач не осталось; заявка завершена."}`
     });
   });
   if (!persisted) {
-    addToast("Задачи не исключены", "Не удалось сохранить изменение заявки и истории задач.", "warn");
+    addToast("Задача не исключена", "Не удалось сохранить изменение заявки и истории задачи.", "warn");
     return;
   }
-  state.applicationTaskExclusionSelection[application.id] = [];
   state.modal = null;
-  addToast("Задачи исключены", getApplicationRegistryStatus(application.status) === "Завершена"
-    ? "Все незавершенные задачи закрыты. Заявка завершена."
-    : `${selectedTasks.length} задач завершено, объекты отмечены исключенными.`, "ok");
+  addToast("Задача исключена", getApplicationRegistryStatus(application.status) === "Завершена"
+    ? `${task.id}. Открытых задач не осталось; заявка завершена.`
+    : `${task.id}. Объекты отмечены исключенными из дальнейшей обработки.`, "ok");
 }
 
 function completeApplication(applicationId) {
@@ -26376,7 +27765,7 @@ function saveApplicationCard(applicationId) {
   const comment = document.getElementById("newTaskComment")?.value.trim() ?? state.newTask.applicationComment ?? application.comment ?? "";
   const bank = document.getElementById("newTaskBank")?.value ?? state.newTask.bank ?? application.bank ?? "";
   const financialGroupParticipant = document.getElementById("newTaskFinancialGroupParticipant")?.value ?? state.newTask.financialGroupParticipant ?? application.financialGroupParticipant ?? "";
-  const verifier = document.getElementById("newTaskVerifier")?.value ?? state.newTask.verifier ?? application.verifier ?? "";
+  const verifier = application.verifier || "";
   const newCredit = isTruthyFlag(document.getElementById("newTaskNewCredit")?.checked ?? state.newTask.newCredit ?? application.newCredit);
   const creditProgram = document.getElementById("newTaskCreditProgram")?.value ?? state.newTask.creditProgram ?? application.creditProgram ?? "";
   const creditAmountRaw = document.getElementById("newTaskCreditAmount")?.value ?? state.newTask.creditAmount ?? application.creditAmount ?? "";
@@ -26389,6 +27778,7 @@ function saveApplicationCard(applicationId) {
   const selected = uniqueItems((state.newTask.selectedCollateralIds || []).filter((id) => getCollateral(id)));
   const pledgeContractOptions = getApplicationPledgeContractOptions(selected.map(getCollateral).filter(Boolean));
   const deals = normalizeApplicationDealsForSave(getDraftApplicationDeals(), clientName, clientInn, pledgeContractOptions, selected);
+  const hasKnownCreditContract = deals.some((row) => row.contractId || row.contractNumber);
   if (showApplicationValidationToast(getApplicationParameterValidation({ applicationNumber: application.number || application.id, applicationType, applicationSubtype, applicationPurpose, totalDebt, initiator, initiatorSegment, clientName, clientInn, status, comment }, selected))) return;
   const contracts = uniqueItems(deals.map((row) => row.contractId).filter(Boolean)).map(getContract).filter(Boolean);
   const products = uniqueItems(deals.map((row) => row.product));
@@ -26438,11 +27828,12 @@ function saveApplicationCard(applicationId) {
       product: products[0] || "",
       products,
       limit,
-      currency: currencies[0] || state.newTask.dealCurrency || application.currency || "RUB",
+      currency: currencies[0] || (hasKnownCreditContract ? "" : state.newTask.dealCurrency || application.currency || "RUB"),
       contractId: contracts[0]?.id || "",
       contractIds: contracts.map((item) => item.id),
       contractNumber: contractNumbers,
       collateralIds,
+      dealScopeExplicit: true,
       deals: stripApplicationPledgeContractOrigins(deals),
       contacts,
       preInspection,
@@ -26542,6 +27933,7 @@ function submitNewTask() {
 	    comment: document.getElementById("newTaskComment")?.value,
 	    documents: docs
 	  });
+  if (!task) return;
   resetNewTaskDraft();
   state.taskActiveCollateral["new-task-draft"] = "";
 	  window.location.hash = getTaskCardRoute(task);
@@ -26565,7 +27957,7 @@ function generateConclusion(taskId) {
   try {
     const defaults = getTaskExpertDefaults(task, collaterals);
     if (!task.expertComment) task.expertComment = defaults.comment;
-    if (!isInspectionTaskType(task.type) && !task.expertOutcome) task.expertOutcome = getTaskExpertConclusionOutcome(defaults.result);
+    if (!isInspectionWorkTaskType(task.type) && !task.expertOutcome) task.expertOutcome = getTaskExpertConclusionOutcome(defaults.result);
     task.expertConclusion = getGeneratedExpertConclusionText(task, collaterals);
     const documentRow = buildTaskExpertConclusionDocument(task, collaterals);
     upsertTaskExpertConclusionDocument(task, documentRow);
@@ -26878,7 +28270,7 @@ function attachPhoto(taskId, collateralId, angle, filename = "") {
   if (!task) return;
   task.photoShots = task.photoShots || {};
   task.photoShots[collateralId] = task.photoShots[collateralId] || {};
-  task.photoShots[collateralId][angle] = { name: filename || `${angle} - фото.jpg`, date: "2026-06-17" };
+  task.photoShots[collateralId][angle] = { name: filename || `${angle} - фото.jpg`, date: "2026-06-17", verified: false, verifiedAt: "", verifiedBy: "" };
   addToast("Фото прикреплено", `${collateralId}: ${angle}`, "ok");
 }
 
