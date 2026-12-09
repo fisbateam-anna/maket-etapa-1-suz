@@ -19,7 +19,7 @@ function loadColumnHelpers() {
       const visible = columns.filter(({ key }) => !hidden.has(key));
       return visible.length ? visible : columns.slice(0, 1);
     },
-    renderRegistryColumnSettings: (columns, scope, partition) => `${scope}:${partition}:${columns.map(({ key }) => key).join(",")}`
+    renderRegistryColumnSettings: (columns, scope, partition, options) => `${scope}:${partition}:${columns.map(({ key }) => key).join(",")}:${JSON.stringify(options)}`
   };
   vm.runInNewContext(`${appSource.slice(start, end)}\nglobalThis.helpers = { getTaskCollateralColumns, getTaskCollateralColumnSettingsPartition, getTaskCollateralVisibleColumns, renderTaskCollateralColumnSettings, renderTaskCollateralVisibleCells };`, context);
   return context;
@@ -70,6 +70,7 @@ test("column menu and visible-column count are shared by headers, data rows, and
   const rowSource = appSource.slice(rowStart, rowEnd);
 
   assert.match(componentSource, /renderTaskCollateralColumnSettings\(\{ showExclusionColumn, allowApplicationRemove \}\)/);
+  assert.match(appSource, /renderRegistryColumnSettings\(getTaskCollateralColumns\(options\), "taskCollateralObjects", partition, \{ showTitle: false, showReset: false \}\)/);
   assert.match(componentSource, /tableColumns\.map\(\(column\) => `<th data-task-collateral-column=/);
   assert.match(componentSource, /columnCount: tableColumns\.length|columnCount, visibleColumns: tableColumns/);
   assert.match(componentSource, /colspan="\$\{columnCount\}"/);
@@ -99,7 +100,13 @@ test("column settings use an accessible chevron and compact scrollable checkbox 
     { key: "name", label: "Наименование" },
     { key: "type", label: "Вид залога" }
   ], "taskCollateralObjects", "base");
+  const collateralHelpers = loadColumnHelpers();
+  const collateralMenu = collateralHelpers.helpers.renderTaskCollateralColumnSettings();
+  assert.match(collateralMenu, /"showTitle":false,"showReset":false/);
+  assert.doesNotMatch(collateralMenu, /Отображаемые столбцы|Сбросить настройки/);
   assert.doesNotMatch(html, />Столбцы</);
+  assert.match(html, /Отображаемые столбцы/);
+  assert.match(html, /Сбросить настройки/);
   assert.match(html, /aria-label="Настроить отображение столбцов"/);
   assert.match(html, /title="Настроить отображение столбцов"/);
   assert.match(html, /aria-expanded="true"/);

@@ -33,6 +33,9 @@ test("task collateral table uses pledge number, required columns and exclusion a
   assert.match(tableSource, /<h2 class="shared-component-title">Информация по объектам залога<\/h2>/);
   assert.match(tableSource, /renderTaskCollateralColumnSettings\(\{ showExclusionColumn, allowApplicationRemove \}\)/);
   assert.match(tableSource, /tableColumns\.map\(\(column\) => `<th data-task-collateral-column=/);
+  assert.match(tableSource, /<colgroup>\$\{tableColumns\.map\(\(column\) => `<col data-task-collateral-column=/);
+  assert.match(tableSource, /column\.width \/ tableColumnWeightTotal \* 100/);
+  assert.doesNotMatch(tableSource, /<table style="min-width:/);
   assert.match(tableSource, /colspan="\$\{columnCount\}"/);
   const columnDefinitions = appSource.slice(
     appSource.indexOf("const TASK_COLLATERAL_COLUMNS ="),
@@ -52,7 +55,11 @@ test("task collateral table uses pledge number, required columns and exclusion a
   assert.doesNotMatch(columnDefinitions, /Залогодатель/);
   assert.match(appSource, /excluded: \{ key: "excluded", label: "Исключить из дальнейшей обработки", width: 136 \}/);
   assert.match(appSource, /remove: \{ key: "remove", label: "Действия"/);
-  assert.match(stylesSource, /\.task-collateral-info \[data-task-collateral-column="excluded"\]\s*\{\s*width:\s*136px;/);
+  assert.match(stylesSource, /\.task-collateral-info \[data-task-collateral-column="excluded"\]\s*\{\s*min-width:\s*0;\s*text-align:\s*center;/);
+  assert.match(stylesSource, /\.task-collateral-info table\s*\{[^}]*width:\s*100%;[^}]*min-width:\s*0;[^}]*table-layout:\s*fixed;/s);
+  assert.match(stylesSource, /\.task-collateral-info\.table-panel,[\s\S]*?overflow-x:\s*hidden;/s);
+  assert.match(stylesSource, /\.task-collateral-table-wrap\.is-scrollable\s*\{[^}]*overflow-y:\s*auto;[^}]*overflow-x:\s*hidden;/s);
+  assert.doesNotMatch(stylesSource, /\.task-collateral-info(?:\.table-panel| \.task-collateral-table-wrap)[^{]*\{[^}]*overflow-x:\s*auto;/s);
   assert.match(stylesSource, /\.application-task-exclusion-cell\s*\{\s*width:\s*155px;/);
 
   const baseColumns = [
@@ -134,11 +141,17 @@ test("task collateral columns keep their content readable and active marker is s
     appSource.indexOf("\nfunction canMarkTaskCollateralExcluded", appSource.indexOf("function renderTaskCollateralRow"))
   );
   assert.doesNotMatch(documentsRenderer, /Активный залог/);
-  assert.match(collateralRenderer, /task-active-collateral-badge/);
+  assert.doesNotMatch(collateralRenderer, /task-active-collateral-badge|Активен:/);
   assert.match(collateralRowRenderer, /class="link task-collateral-cell task-collateral-number"/);
+  assert.match(collateralRowRenderer, /data-label="\$\{escapeHtml\(column\.label\)\}"/);
+  assert.doesNotMatch(collateralRowRenderer, /style="width:\$\{column\.width\}px"/);
   assert.match(styles, /\.task-collateral-info \.task-collateral-cell\s*\{[^}]*overflow:\s*visible;[^}]*overflow-wrap:\s*anywhere;/s);
   assert.match(styles, /\.task-collateral-info \.task-collateral-number\s*\{[^}]*width:\s*100%;[^}]*min-width:\s*0;[^}]*box-sizing:\s*border-box;/s);
-  assert.match(styles, /\.task-active-collateral-badge\s*\{/);
+  assert.match(styles, /\.task-collateral-info \.task-collateral-table-wrap\s*\{[^}]*container-type:\s*inline-size;[^}]*container-name:\s*task-collateral-table;/s);
+  const narrowStyles = styles.slice(styles.lastIndexOf("@container task-collateral-table (max-width: 760px)"));
+  assert.match(narrowStyles, /\.task-collateral-info tbody tr:not\(\.task-collateral-group-row\)\s*\{[^}]*grid-template-columns:\s*repeat\(2,\s*minmax\(0,\s*1fr\)\)/s);
+  assert.match(narrowStyles, /\.task-collateral-info tbody tr:not\(\.task-collateral-group-row\) td::before\s*\{[^}]*content:\s*attr\(data-label\)/s);
+  assert.doesNotMatch(styles, /\.task-active-collateral-badge\s*\{/);
 });
 
 test("only explicitly negative checks on real estate and vehicles mark the collateral row", () => {

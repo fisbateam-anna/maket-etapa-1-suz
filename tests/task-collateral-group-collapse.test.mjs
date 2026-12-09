@@ -123,11 +123,13 @@ test("pledge groups use the complete pledgor set and count each collateral once"
   }
 });
 
-test("objects without a resolvable city share the explicit 'Без города' group", () => {
+test("objects without a resolvable city in the mixed-address application share the 'Без города' group", () => {
   const data = hydrateApplicationDemoData(JSON.parse(JSON.stringify(initialData)));
   const application = data.applications.find((item) => item.number === "app-1126-019");
   assert.ok(application);
-  const collaterals = application.collateralIds.map((id) => data.collaterals.find((item) => item.id === id));
+  const collaterals = application.collateralIds
+    .map((id) => data.collaterals.find((item) => item.id === id))
+    .filter((item) => !item.city && !item.region && !item.address);
   assert.equal(collaterals.length, 3);
   assert.ok(collaterals.every((item) => !item.city && !item.region && !item.address));
 

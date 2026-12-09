@@ -12,17 +12,17 @@ function extract(startMarker, endMarker) {
   return app.slice(start, end);
 }
 
-test("active collateral badge displays the profile identifier rather than the pledge card number", () => {
-  const source = extract("function renderTaskActiveCollateralBadge", "\nfunction renderTaskCollateralActions");
+test("collateral info actions do not display the active-object badge", () => {
+  const source = extract("function renderTaskCollateralActions", "\nconst TASK_COLLATERAL_COLUMNS");
   const context = {
-    getCollateralObjectIdentifier: (item) => item.profileIdentifier,
+    isTaskCollateralExcluded: () => false,
     escapeHtml: (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;")
   };
-  vm.runInNewContext(`${source}\nglobalThis.render = renderTaskActiveCollateralBadge;`, context);
+  vm.runInNewContext(`${source}\nglobalThis.render = renderTaskCollateralActions;`, context);
 
-  const html = context.render({ id: "COL-1126-001", profileIdentifier: "77:01:0004012:81" });
-  assert.equal(html, '<span class="task-active-collateral-badge">Активен: 77:01:0004012:81</span>');
-  assert.doesNotMatch(html, /COL-1126-001/);
+  const html = context.render({ id: "TSK-1" }, [{ id: "COL-1126-001", profileIdentifier: "X962ALC49RN260001" }], { id: "COL-1126-001", profileIdentifier: "X962ALC49RN260001" });
+  assert.match(html, /Редактировать объект залога/);
+  assert.doesNotMatch(html, /Активен:|X962ALC49RN260001|task-active-collateral-badge/);
 });
 
 test("application collateral editing is enabled only for its initiator in an editable state", () => {
@@ -71,4 +71,5 @@ test("returned application permits selecting a collateral row and ties its edit 
   result = context.render({}, [collateral], collateral, { status: "Новая" });
   assert.equal(result.options.rowSelectable, false);
   assert.equal(result.options.headerActions, "false:COL-1");
+  assert.equal(result.options.showActiveCollateralBadgeInActions, undefined);
 });

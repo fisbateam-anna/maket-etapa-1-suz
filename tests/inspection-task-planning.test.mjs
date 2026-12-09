@@ -411,10 +411,12 @@ test("inspection conclusion tab contains only the manually completed task conclu
   const conclusionStart = app.indexOf("function renderTaskExpertConclusion(");
   const conclusionEnd = app.indexOf("\nfunction renderInspectionActualParametersPanel", conclusionStart);
   const context = run(`${inspectionPredicateSource}\n${app.slice(conclusionStart, conclusionEnd)}`, {
-    getTaskCollaterals: () => [],
+    getTaskCollaterals: () => [{ id: "COL-1", type: "Объекты недвижимости" }],
     getTaskApplicationSubtypeValue: () => "",
     getTaskExpertDefaults: () => ({ result: "Положительное", comment: "", conclusion: "" }),
-    getSelectedTaskExpertTemplate: () => ({ name: "Осмотр" }),
+    getSelectedTaskExpertTemplate: (task) => task.type.toLowerCase().includes("мониторинг")
+      ? { name: "Залоговый модуль не формирует печатную форму." }
+      : { name: "Акт осмотра недвижимости" },
     getTaskExpertConclusionOutcome: () => "Положительное",
     canGenerateTaskExpertConclusion: () => false,
     getTaskExpertAttachment: () => null,
@@ -423,15 +425,23 @@ test("inspection conclusion tab contains only the manually completed task conclu
     getTaskPrintResultOptions: () => [],
     getInspectionTaskExpertConclusionOutcome: () => "Положительное",
     renderTaskFormGrid: () => "",
-    renderTaskExpertAttachmentRow: (_task, attachment, options = {}) => `<div>${options.title || attachment?.title || ""}</div>`,
+    renderTaskExpertAttachmentRow: (task, attachment, options = {}) => `<div>${options.title || attachment?.title || ""}<input data-task-expert-file="${task.id}"></div>`,
     getRole: () => ({ user: "Исполнитель" }),
     escapeHtml: (value) => String(value ?? "")
   }, ["renderTaskExpertConclusion"]);
-  assert.doesNotMatch(context.renderTaskExpertConclusion({ id: "tsk-monitor", type: "Физический мониторинг" }), /Негатив по объектам/);
-  const physicalHtml = context.renderTaskExpertConclusion({ id: "s-1126-0001", type: "Первичный осмотр" });
+  const noFormHtml = context.renderTaskExpertConclusion({ id: "tsk-monitor", type: "Физический мониторинг", status: "В работе" });
+  assert.doesNotMatch(noFormHtml, /Негатив по объектам/);
+  assert.match(noFormHtml, /Залоговый модуль не формирует печатную форму/);
+  assert.doesNotMatch(noFormHtml, /Сформировать документ/);
+  assert.match(noFormHtml, /Экспертное заключение по задаче/);
+  assert.match(noFormHtml, /data-task-expert-file="tsk-monitor"/);
+  const physicalHtml = context.renderTaskExpertConclusion({ id: "s-1126-0001", type: "Первичный осмотр", status: "В работе" });
   assert.match(physicalHtml, /Экспертное заключение по задаче/);
+  assert.match(physicalHtml, /Акт осмотра недвижимости/);
   assert.doesNotMatch(physicalHtml, /Фактические параметры осмотра|Общий результат осмотра|Негатив по объектам/);
-  assert.match(physicalHtml, /Акт выездного осмотра/);
+  assert.doesNotMatch(physicalHtml, /Акт выездного осмотра/);
+  assert.match(physicalHtml, /Сформировать документ/);
+  assert.doesNotMatch(context.renderTaskExpertConclusion({ id: "s-1126-0001", type: "Первичный осмотр", status: "Завершена" }), /Сформировать документ/);
   assert.match(app, /Фактический исполнитель выезда/);
   assert.doesNotMatch(app, /Информационный блок осмотра/);
   const selectedObjectStart = app.indexOf("function renderInspectionTaskSelectedObjectBlock");
@@ -508,47 +518,71 @@ test("field inspection result panel is removed and its file fields are in object
   assert.match(resolutionSource, /type: "file"/);
 });
 
-test("inspection act and expert conclusion files use separate attachment rows", () => {
+test("expert conclusion file row has a conditional preview icon and no status pills", () => {
   const source = [
     extract("getTaskExpertAttachment", "renderTaskExpertAttachmentRow"),
     extract("renderTaskExpertAttachmentRow", "getTaskExpertDefaults")
   ].join("\n");
   const context = run(source, {
     escapeHtml: (value) => String(value ?? ""),
-    badge: (value) => value,
     createDocumentDownloadHref: () => "#"
   }, ["getTaskExpertAttachment", "renderTaskExpertAttachmentRow"]);
-  const task = { id: "s-1", documents: [
-    { title: "Экспертное заключение по задаче", category: "expertConclusion", name: "conclusion.pdf" },
-    { title: "Акт выездного осмотра", category: "inspectionAct", name: "visit-act.pdf" }
-  ] };
-  assert.equal(context.getTaskExpertAttachment(task)?.name, "conclusion.pdf");
-  assert.equal(context.getTaskExpertAttachment(task, "inspectionAct")?.name, "visit-act.pdf");
-  const emptyActRow = context.renderTaskExpertAttachmentRow({ id: task.id }, null, { category: "inspectionAct", title: "Акт выездного осмотра" });
-  assert.match(emptyActRow, /Акт выездного осмотра/);
-  assert.match(emptyActRow, /data-task-expert-file-kind="inspectionAct"/);
+  const task = { id: "s-1", documents: [{ title: "Акт осмотра недвижимости", category: "expertConclusion", name: "conclusion.docx" }] };
+  assert.equal(context.getTaskExpertAttachment(task)?.name, "conclusion.docx");
+  const withFile = context.renderTaskExpertAttachmentRow(task, task.documents[0], { title: task.documents[0].title });
+  assert.match(withFile, /data-action="preview-task-expert-document"/);
+  assert.match(withFile, /Просмотреть документ/);
+  assert.match(withFile, /class="doc-download-button"/);
+  assert.match(withFile, /class="doc-delete-button"/);
+  assert.doesNotMatch(withFile, /doc-add-button|data-task-expert-file/);
+  assert.doesNotMatch(withFile, /Дополнительный|>Файл</);
+  const withoutFile = context.renderTaskExpertAttachmentRow({ id: task.id }, null, { title: "Акт осмотра недвижимости" });
+  assert.doesNotMatch(withoutFile, /preview-task-expert-document/);
+  assert.match(withoutFile, /doc-add-button/);
+  assert.match(withoutFile, /data-task-expert-file="s-1"/);
+  assert.match(withoutFile, /Акт осмотра недвижимости/);
 });
 
-test("attaching an inspection act does not replace the expert conclusion file", () => {
-  const task = { id: "s-1", documents: [{ title: "Экспертное заключение по задаче", category: "expertConclusion", name: "conclusion.pdf" }] };
+test("attaching a task conclusion uses the mapped print-form name", () => {
+  const task = { id: "s-1", type: "Первичный осмотр", documents: [{ title: "Экспертное заключение по задаче", category: "expertConclusion", name: "old.docx" }] };
   const history = [];
   let persisted = 0;
   const context = run(extract("attachTaskExpertFile", "getDocumentOwner"), {
     getTask: () => task,
+    getTaskCollaterals: () => [{ id: "COL-1", type: "Объекты недвижимости" }],
+    getSelectedTaskExpertTemplate: () => ({ id: "inspection-realty-act", name: "Акт осмотра недвижимости" }),
     formatTaskHistoryDate: () => "2026-12-01 10:30:00",
     getRole: () => ({ user: "Исполнитель" }),
     addTaskHistoryEvent: (_task, event) => history.push(event),
     persistTaskState: () => { persisted += 1; },
     addToast: () => {}
   }, ["attachTaskExpertFile"]);
-  context.attachTaskExpertFile("s-1", { name: "visit-act.pdf", size: 2048 }, "inspectionAct");
-  assert.equal(task.documents.length, 2);
-  assert.equal(task.documents[0].name, "conclusion.pdf");
-  assert.equal(task.documents[1].category, "inspectionAct");
-  assert.equal(task.documents[1].title, "Акт выездного осмотра");
-  assert.equal(task.documents[1].name, "visit-act.pdf");
-  assert.match(history[0].comment, /Акт выездного осмотра/);
+  context.attachTaskExpertFile("s-1", { name: "conclusion.docx", size: 2048 });
+  assert.equal(task.documents.length, 1);
+  assert.equal(task.documents[0].category, "expertConclusion");
+  assert.equal(task.documents[0].title, "Акт осмотра недвижимости");
+  assert.equal(task.documents[0].name, "conclusion.docx");
+  assert.match(history[0].comment, /Акт осмотра недвижимости/);
   assert.equal(persisted, 1);
+
+  const noTemplateTask = { id: "doc-1", type: "Документарный контроль", documents: [] };
+  const manualHistory = [];
+  const manualContext = run(extract("attachTaskExpertFile", "getDocumentOwner"), {
+    getTask: () => noTemplateTask,
+    getTaskCollaterals: () => [{ id: "COL-2", type: "Воздушные суда" }],
+    getSelectedTaskExpertTemplate: () => ({ id: "no-print-form", name: "Залоговый модуль не формирует печатную форму." }),
+    formatTaskHistoryDate: () => "2026-12-01 10:30:00",
+    getRole: () => ({ user: "Исполнитель" }),
+    addTaskHistoryEvent: (_task, event) => manualHistory.push(event),
+    persistTaskState: () => {},
+    addToast: () => {}
+  }, ["attachTaskExpertFile"]);
+  manualContext.attachTaskExpertFile("doc-1", { name: "signed-conclusion.pdf", size: 1024 });
+  assert.equal(noTemplateTask.documents.length, 1);
+  assert.equal(noTemplateTask.documents[0].title, "Экспертное заключение по задаче");
+  assert.equal(noTemplateTask.documents[0].name, "signed-conclusion.pdf");
+  assert.equal(noTemplateTask.documents[0].templateId, "");
+  assert.match(manualHistory[0].comment, /Экспертное заключение по задаче/);
 });
 
 test("inspection task outcome in expert conclusion is manual and editable", () => {

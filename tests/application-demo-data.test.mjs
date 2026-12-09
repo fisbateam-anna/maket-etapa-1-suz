@@ -60,35 +60,89 @@ test("existing application values and pledge links are preserved", () => {
   assert.deepEqual(output.applications[0].deals[0].pledgeContractLinks, input.applications[0].deals[0].pledgeContractLinks);
 });
 
-test("the no-city demo application contains three separate collaterals without a city", () => {
+test("the mixed-address demo application has linked tasks for addressless and addressed collateral groups", () => {
   const data = hydrateApplicationDemoData(clone(initialData));
   const application = data.applications.find((item) => item.number === "app-1126-019");
 
   assert.ok(application);
-  assert.equal(application.status, "Новая");
-  assert.deepEqual(application.taskIds, []);
-  assert.equal(application.collateralIds.length, 3);
+  assert.equal(application.status, "В работе");
+  assert.equal(application.collateralIds.length, 5);
   const collaterals = application.collateralIds.map((id) => data.collaterals.find((item) => item.id === id));
   assert.ok(collaterals.every(Boolean));
   assert.ok(collaterals.every((item) => item.type === "Объекты недвижимости"));
   assert.ok(collaterals.every((item) => item.suzNumber && /^col-1126-\d{3}$/.test(item.suzNumber)));
   assert.ok(collaterals.every((item) => item.fields["Кадастровый номер"] && item.pledgors.length === 1));
-  assert.ok(collaterals.every((item) => !item.city && !item.addressFields["Город"] && !item.address));
+
+  const withoutAddress = collaterals.filter((item) => !item.city && !item.addressFields["Город"] && !item.address);
+  const withAddress = collaterals.filter((item) => item.city && item.addressFields["Город"] && item.address);
+  assert.equal(withoutAddress.length, 3);
+  assert.equal(withAddress.length, 2);
+  assert.ok(withAddress.every((item) => item.city === "Новосибирск"));
+
   assert.equal(application.deals[0].pledgeContractLinks.length, 1);
   assert.deepEqual(application.deals[0].pledgeContractLinks[0].collateralIds, application.collateralIds);
+
+  assert.equal(application.taskIds.length, 2);
+  const tasks = application.taskIds.map((id) => data.tasks.find((item) => item.id === id));
+  assert.ok(tasks.every(Boolean));
+  assert.ok(tasks.every((task) => task.applicationId === application.id && task.status === "Назначена"));
+  assert.deepEqual(tasks.find((task) => task.id === "s-1126-0019").collateralIds, withoutAddress.map((item) => item.id));
+  assert.deepEqual(tasks.find((task) => task.id === "s-1126-0020").collateralIds, withAddress.map((item) => item.id));
 });
 
-test("the no-city demo data hydration is idempotent", () => {
+test("mixed-address demo hydration is idempotent and restores missing linked tasks", () => {
   const data = clone(initialData);
   hydrateApplicationDemoData(data);
-  const firstCollateralIds = data.collaterals.map((item) => item.id).filter((id) => String(id).startsWith("COL-DEMO-NOCITY-"));
+  const firstCollateralIds = data.collaterals.map((item) => item.id).filter((id) => String(id).startsWith("COL-DEMO-NOCITY-") || String(id).startsWith("COL-DEMO-MIXED-ADDRESS-"));
   hydrateApplicationDemoData(data);
   assert.equal(data.applications.filter((item) => item.number === "app-1126-019").length, 1);
   assert.equal(data.collaterals.filter((item) => String(item.id).startsWith("COL-DEMO-NOCITY-")).length, 3);
-  assert.equal(firstCollateralIds.length, 3);
+  assert.equal(data.collaterals.filter((item) => String(item.id).startsWith("COL-DEMO-MIXED-ADDRESS-")).length, 2);
+  assert.deepEqual(data.applications.find((item) => item.number === "app-1126-019").taskIds, ["s-1126-0019", "s-1126-0020"]);
+  assert.equal(data.tasks.filter((item) => ["s-1126-0019", "s-1126-0020"].includes(item.id)).length, 2);
+  assert.equal(firstCollateralIds.length, 5);
+
+  const application = data.applications.find((item) => item.number === "app-1126-019");
+  application.collateralIds = firstCollateralIds.slice(0, 3);
+  application.deals[0].collateralIds = firstCollateralIds.slice(0, 3);
+  application.deals[0].pledgeContractLinks[0].collateralIds = firstCollateralIds.slice(0, 3);
+  application.taskIds = [];
+  data.tasks = data.tasks.filter((item) => !["s-1126-0019", "s-1126-0020"].includes(item.id));
+  hydrateApplicationDemoData(data, { savedState: { applications: [clone(application)], tasks: [] } });
+  assert.deepEqual(application.taskIds, ["s-1126-0019", "s-1126-0020"]);
+  assert.equal(application.collateralIds.length, 5);
+  assert.equal(application.deals[0].pledgeContractLinks[0].collateralIds.length, 5);
+  assert.equal(data.tasks.filter((item) => ["s-1126-0019", "s-1126-0020"].includes(item.id)).length, 2);
 });
 
-test("the no-city demo application is not restored after deletion", () => {
+test("demo task-number collisions preserve unrelated saved tasks", () => {
+  const data = clone(initialData);
+  const unrelatedTask = {
+    id: "s-1126-0019",
+    type: "Первичный осмотр",
+    applicationId: "app-unrelated",
+    applicationNumber: "app-unrelated",
+    collateralIds: ["COL-001"]
+  };
+  data.tasks.push(unrelatedTask);
+
+  hydrateApplicationDemoData(data);
+
+  const application = data.applications.find((item) => item.number === "app-1126-019");
+  const seededTasks = application.taskIds.map((id) => data.tasks.find((item) => item.id === id));
+  assert.deepEqual(unrelatedTask, {
+    id: "s-1126-0019",
+    type: "Первичный осмотр",
+    applicationId: "app-unrelated",
+    applicationNumber: "app-unrelated",
+    collateralIds: ["COL-001"]
+  });
+  assert.deepEqual(application.taskIds, ["s-1126-0020", "s-1126-0021"]);
+  assert.ok(seededTasks.every((task) => task.applicationId === application.id));
+  assert.deepEqual(seededTasks.map((task) => task.collateralIds.length), [3, 2]);
+});
+
+test("the mixed-address demo application is not restored after deletion", () => {
   const data = hydrateApplicationDemoData(clone(initialData));
   const application = data.applications.find((item) => item.number === "app-1126-019");
   assert.ok(application);

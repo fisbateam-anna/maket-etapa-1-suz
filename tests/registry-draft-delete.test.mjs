@@ -90,7 +90,7 @@ test("draft deletion requires confirmation and guards against tasks linked to a 
   assert.equal(linked.context.toast.title, "Заявку нельзя удалить");
   assert.match(appSource, /<p>Вы действительно хотите удалить заявку \$\{escapeHtml\(application\.number \|\| application\.id\)\}\?<\/p>/);
   assert.match(appSource, /id="deleteApplicationTitle">Удалить черновик заявки\?/);
-  assert.match(appSource, /data-action="close-modal">Отменить<\/button>/);
+  assert.match(appSource, /data-action="close-modal">Отмена<\/button>/);
   assert.match(appSource, /data-action="confirm-delete-application"[^>]*>Удалить<\/button>/);
 });
 
@@ -105,7 +105,7 @@ test("draft deletion confirmation renders the FT wording and both actions", () =
 
   const html = context.render();
   assert.match(html, /Вы действительно хотите удалить заявку app-31102026-007\?/);
-  assert.match(html, /data-action="close-modal">Отменить<\/button>/);
+  assert.match(html, /data-action="close-modal">Отмена<\/button>/);
   assert.match(html, /data-action="confirm-delete-application" data-application="app-draft-2">Удалить<\/button>/);
 });
 

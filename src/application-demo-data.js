@@ -1,4 +1,4 @@
-import { getNextMonthlyCollateralNumber } from "./object-numbering.js";
+import { getNextMonthlyCollateralNumber, getNextMonthlyTaskNumber } from "./object-numbering.js";
 
 const DEMO_BANKS = ["Банк 1", "Банк 2"];
 const DEMO_FINANCIAL_GROUP_PARTICIPANTS = ["Лизинг", "Факторинг"];
@@ -41,7 +41,31 @@ function ensureNoCityCollateralApplicationDemoData(data, savedState) {
   const collateralSpecs = [
     { id: "COL-DEMO-NOCITY-001", profileIdentifier: "54:35:074010:9811", name: "Складской корпус № 4", area: "1 240", marketValue: 89500000, pledgeValue: 67125000 },
     { id: "COL-DEMO-NOCITY-002", profileIdentifier: "54:35:074010:9812", name: "Производственный корпус № 2", area: "860", marketValue: 72400000, pledgeValue: 54300000 },
-    { id: "COL-DEMO-NOCITY-003", profileIdentifier: "54:35:074010:9813", name: "Склад готовой продукции", area: "2 110", marketValue: 118000000, pledgeValue: 88500000 }
+    { id: "COL-DEMO-NOCITY-003", profileIdentifier: "54:35:074010:9813", name: "Склад готовой продукции", area: "2 110", marketValue: 118000000, pledgeValue: 88500000 },
+    {
+      id: "COL-DEMO-MIXED-ADDRESS-001",
+      profileIdentifier: "54:35:074010:9821",
+      name: "Административно-складской корпус № 3",
+      area: "1 560",
+      marketValue: 102000000,
+      pledgeValue: 76500000,
+      region: "Новосибирская область",
+      city: "Новосибирск",
+      address: "Новосибирская область, г. Новосибирск, ул. Станционная, 18",
+      addressFields: { "Субъект РФ": "Новосибирская область", "Город": "Новосибирск", "Улица": "ул. Станционная", "Дом": "18" }
+    },
+    {
+      id: "COL-DEMO-MIXED-ADDRESS-002",
+      profileIdentifier: "54:35:074010:9822",
+      name: "Ремонтно-механическая мастерская",
+      area: "740",
+      marketValue: 63800000,
+      pledgeValue: 47850000,
+      region: "Новосибирская область",
+      city: "Новосибирск",
+      address: "Новосибирская область, г. Новосибирск, ул. Станционная, 18, корпус 2",
+      addressFields: { "Субъект РФ": "Новосибирская область", "Город": "Новосибирск", "Улица": "ул. Станционная", "Дом": "18", "Корпус": "2" }
+    }
   ];
 
   collateralSpecs.forEach((spec) => {
@@ -59,10 +83,10 @@ function ensureNoCityCollateralApplicationDemoData(data, savedState) {
       clientType: "ЮЛ",
       profileIdentifierType: "Кадастровый номер",
       profileIdentifier: spec.profileIdentifier,
-      address: "",
-      region: "",
-      city: "",
-      addressFields: { "Регион": "", "Город": "", "Населенный пункт": "", "Адрес / место нахождения": "" },
+      address: spec.address || "",
+      region: spec.region || "",
+      city: spec.city || "",
+      addressFields: spec.addressFields || { "Субъект РФ": "", "Город": "", "Улица": "", "Дом": "" },
       fields: {
         "Подвид залога": "Здания",
         "Кадастровый номер": spec.profileIdentifier,
@@ -80,9 +104,87 @@ function ensureNoCityCollateralApplicationDemoData(data, savedState) {
     });
   });
 
-  if (applications.some((item) => item.id === number || item.number === number)) return;
   const collateralIds = collateralSpecs.map((item) => item.id);
-  applications.push({
+  const taskSpecs = [
+    {
+      id: "s-1126-0019",
+      collateralIds: collateralIds.slice(0, 3),
+      title: "Осмотреть недвижимость ООО СибТрансСервис: адрес не указан",
+      assignmentComment: "Провести осмотр трех объектов недвижимости. Адреса и город в карточках залога не заполнены; уточнить местонахождение до выезда.",
+      locationLabel: "Без указанного города"
+    },
+    {
+      id: "s-1126-0020",
+      collateralIds: collateralIds.slice(3),
+      title: "Осмотреть недвижимость ООО СибТрансСервис в Новосибирске",
+      assignmentComment: "Провести осмотр двух объектов недвижимости по адресу: Новосибирская область, г. Новосибирск, ул. Станционная, 18.",
+      locationLabel: "Новосибирск"
+    }
+  ];
+  const tasks = Array.isArray(data.tasks) ? data.tasks : (data.tasks = []);
+  const template = tasks.find((task) => task.type === "Первичный осмотр");
+  const taskIds = [];
+  if (template) {
+    taskSpecs.forEach((spec, index) => {
+      const fixtureKey = `demo-${number}-${spec.id}`;
+      let task = tasks.find((item) => item.demoFixtureKey === fixtureKey)
+        || tasks.find((item) => item.id === spec.id
+          && item.applicationId === number
+          && JSON.stringify(item.collateralIds || []) === JSON.stringify(spec.collateralIds));
+      if (!task) {
+        task = JSON.parse(JSON.stringify(template));
+        const id = tasks.some((item) => item.id === spec.id)
+          ? getNextMonthlyTaskNumber("Первичный осмотр", tasks, `${createdAt} 10:00`)
+          : spec.id;
+        Object.assign(task, {
+          id,
+          demoFixtureKey: fixtureKey,
+          type: "Первичный осмотр",
+          inspectionFormat: "Физический осмотр",
+          title: spec.title,
+          collateralId: spec.collateralIds[0],
+          collateralIds: [...spec.collateralIds],
+          applicationId: number,
+          applicationNumber: number,
+          parentTaskId: "",
+          contractId: "",
+          contractNumber: "CR-26/419",
+          contractDate: "2026-10-15",
+          client: clientName,
+          clientInn,
+          initiatorSegment: "Корпоративный бизнес",
+          author: "Мария Петрова",
+          assignee: "Елена Морозова",
+          status: "Назначена",
+          dueDate: "2026-12-10",
+          createdAt: `${createdAt} 10:${index ? "15" : "00"}`,
+          sla: "В срок",
+          priority: "Средний",
+          source: "Заявка",
+          applicationSource: "Ручное создание",
+          createdFromApplicationAutomatically: false,
+          assignmentComment: spec.assignmentComment,
+          ...getFreshInspectionWorkDefaults(spec.collateralIds),
+          route: ["Заявка", "Верификатор", "Исполнитель", "Руководитель"],
+          result: `Осмотреть ${spec.collateralIds.length} объектов недвижимости. Группа: ${spec.locationLabel}, залогодатель ${clientName}.`,
+          history: [{
+            date: `${createdAt} 10:${index ? "15" : "00"}`,
+            user: "Мария Петрова",
+            action: "Создание задачи",
+            status: "Назначена",
+            oldValue: "-",
+            newValue: "Назначена",
+            comment: `Задача создана верификатором из заявки ${number} по группе объектов: ${spec.locationLabel}.`
+          }]
+        });
+        delete task.screenshotFixtureKey;
+        tasks.push(task);
+      }
+      taskIds.push(task.id);
+    });
+  }
+
+  const applicationDefaults = {
     id: number,
     number,
     createdAt: `${createdAt} 09:15`,
@@ -92,6 +194,7 @@ function ensureNoCityCollateralApplicationDemoData(data, savedState) {
     applicationPurpose: "Новый кредит / новая сделка",
     initiator: "Анна Кузнецова",
     initiatorSegment: "Корпоративный бизнес",
+    verifier: "Мария Петрова",
     bank: "Банк 1",
     financialGroupParticipant: "Лизинг",
     clientName,
@@ -102,27 +205,62 @@ function ensureNoCityCollateralApplicationDemoData(data, savedState) {
     creditAmount: 240000000,
     creditCurrency: "RUB",
     creditTermMonths: 36,
-    status: "Новая",
-    decisionStatus: "Ожидает проверки верификатором",
-    comment: "Проверить комплектность данных по объектам недвижимости. В карточках объектов город не заполнен.",
-    contractId: "",
-    contractIds: [],
+    status: "В работе",
+    decisionStatus: "Верификатор создал задачи осмотра по группам объектов",
+    comment: "Проверить объекты недвижимости ООО СибТрансСервис: часть карточек без адреса, часть — с адресом в Новосибирске.",
+    contractId: "CTR-26/419",
+    contractIds: ["CTR-26/419"],
     deals: [{
       clientName,
       inn: clientInn,
-      contractId: "",
-      contractNumber: "",
-      contractDate: "",
+      contractId: "CTR-26/419",
+      contractNumber: "CR-26/419",
+      contractDate: "2026-10-15",
       product: "Кредит",
       limit: 240000000,
       currency: "RUB",
+      includedInApplication: true,
       collateralIds,
       pledgeContractLinks: [{ ...pledgeContract, collateralIds: [...collateralIds] }]
     }],
     collateralIds,
-    taskIds: [],
+    taskIds,
     documents: []
-  });
+  };
+
+  let application = applications.find((item) => item.id === number || item.number === number);
+  if (!application) {
+    application = applicationDefaults;
+    applications.push(application);
+  } else {
+    application.collateralIds = [...new Set([...(application.collateralIds || []), ...collateralIds])];
+    application.taskIds = [...new Set([...(application.taskIds || []), ...taskIds])];
+    application.contractId = application.contractId || "CTR-26/419";
+    application.contractIds = [...new Set([...(application.contractIds || []), "CTR-26/419"])];
+    if (application.status === "Новая") application.status = "В работе";
+    if (application.decisionStatus === "Ожидает проверки верификатором") {
+      application.decisionStatus = applicationDefaults.decisionStatus;
+    }
+    if (String(application.comment || "").includes("В карточках объектов город не заполнен.")) {
+      application.comment = applicationDefaults.comment;
+    }
+    if (!application.verifier) application.verifier = applicationDefaults.verifier;
+    application.deals = Array.isArray(application.deals) && application.deals.length ? application.deals : applicationDefaults.deals;
+    Object.assign(application.deals[0], {
+      contractId: application.deals[0].contractId || "CTR-26/419",
+      contractNumber: application.deals[0].contractNumber || "CR-26/419",
+      contractDate: application.deals[0].contractDate || "2026-10-15",
+      includedInApplication: true
+    });
+    application.deals[0].collateralIds = [...new Set([...(application.deals[0].collateralIds || []), ...collateralIds])];
+    const pledgeLinks = application.deals[0].pledgeContractLinks || (application.deals[0].pledgeContractLinks = []);
+    const existingPledgeLink = pledgeLinks.find((link) => link.number === pledgeContract.number && link.date === pledgeContract.date);
+    if (existingPledgeLink) {
+      existingPledgeLink.collateralIds = [...new Set([...(existingPledgeLink.collateralIds || []), ...collateralIds])];
+    } else {
+      pledgeLinks.push(...applicationDefaults.deals[0].pledgeContractLinks);
+    }
+  }
 }
 
 function ensureCompletedApplicationDemoData(data) {

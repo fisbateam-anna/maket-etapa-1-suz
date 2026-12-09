@@ -61,7 +61,9 @@ test("blue accent stripes appear only over task collateral and inspection sectio
   assert.match(stripe, /background:\s*var\(--accent\);/);
   assert.match(stripe, /pointer-events:\s*none;/);
   assert.doesNotMatch(stripe, /overflow/);
-  assert.match(styles, /\.task-collateral-info\.table-panel,[\s\S]*?overflow-x:\s*auto;/s);
+  const collateralOverflowRule = styles.match(/\.task-collateral-info\.table-panel,[\s\S]*?\n\}/)?.[0] || "";
+  assert.match(collateralOverflowRule, /overflow-x:\s*hidden;/);
+  assert.doesNotMatch(collateralOverflowRule, /overflow-x:\s*auto;/);
 });
 
 test("collateral stripe is rendered for task cards with zero or many objects, but not application context", () => {
@@ -77,7 +79,6 @@ test("collateral stripe is rendered for task cards with zero or many objects, bu
     canMarkTaskCollateralExcluded: () => false,
     canSetApplicationCollateralExclusion: () => false,
     getCollateralObjectIdentifier: (item) => item?.profileIdentifier || item?.id || "",
-    renderTaskActiveCollateralBadge: (item) => item ? `<span class="task-active-collateral-badge">Активен: ${item.profileIdentifier || item.id}</span>` : "",
     buildTaskCollateralGroups: () => [],
     isTaskCollateralGroupExpanded: () => false,
     renderTaskCollateralGroupedRows: () => "<tr></tr>",
@@ -108,6 +109,11 @@ test("collateral stripe is rendered for task cards with zero or many objects, bu
   assert.doesNotMatch(emptyTaskPanel, /Выберите существующий объект залога/);
   assert.match(populatedTaskPanel, /task-collateral-info task-main-section-stripe/);
   assert.match(populatedTaskPanel, /<div class="task-collateral-total-summary"><span>Всего: 1 объект<\/span><span>Общая залоговая стоимость:/);
+  const columnWidths = [...populatedTaskPanel.matchAll(/<col data-task-collateral-column="[^"]+" style="width:([\d.]+)%">/g)]
+    .map((match) => Number(match[1]));
+  assert.ok(columnWidths.length >= 12, "all visible collateral columns receive a width");
+  assert.ok(Math.abs(columnWidths.reduce((sum, width) => sum + width, 0) - 100) < 0.01, "column widths fit the available table width");
+  assert.doesNotMatch(populatedTaskPanel, /<table style="min-width:/);
   assert.equal((populatedTaskPanel.match(/1 объект/g) || []).length, 1, "collateral count should only appear once");
   const titleIndex = populatedTaskPanel.indexOf('<div class="panel-title">');
   const summaryIndex = populatedTaskPanel.indexOf('class="task-collateral-total-summary"');

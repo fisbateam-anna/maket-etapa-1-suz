@@ -194,6 +194,7 @@ test("collateral contract table resolves pledge links from the saved application
   vm.runInNewContext(`${pledgeEntrySource}\n${pledgeLinkSource}\n${applicationAssociationSource}\n${rowsSource}\nglobalThis.rows = getCollateralContractTableRows;`, sandbox);
   const rows = sandbox.rows({ id: "COL-1", pledgeContracts: [{ number: "ZL-26/10", date: "2026-10-01" }] });
   assert.equal(rows.length, 1);
+  assert.equal(rows[0].creditContractId, "CREDIT-1");
   assert.equal(rows[0].creditContractNumber, "CR-26/7");
   assert.equal(rows[0].pledgeContractNumber, "ZL-26/10");
   assert.equal(rows[0].product, "Кредит");

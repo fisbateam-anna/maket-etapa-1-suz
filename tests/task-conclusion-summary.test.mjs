@@ -59,8 +59,8 @@ test("linked task conclusion fields render in one horizontal row with the collat
   assert.doesNotMatch(toggleTemplate, /<svg/);
   assert.match(stylesSource, /\.application-task-conclusion-toggle\[aria-expanded="true"\]\s+\.task-collateral-group-chevron\s*\{[^}]*transform:\s*rotate\(225deg\)/s);
   assert.match(stylesSource, /\.application-task-conclusion-toggle\s*\{[^}]*color:\s*inherit;[^}]*background:\s*transparent;[^}]*border:\s*0/s);
-  assert.match(indexSource, /styles\.css\?v=contact-name-task-deal-link-20261204/);
-  assert.match(indexSource, /app\.js\?v=contact-name-task-deal-link-20261204/);
+  assert.match(indexSource, /styles\.css\?v=mvp1-prototype-20261209/);
+  assert.match(indexSource, /app\.js\?v=mvp1-prototype-20261209/);
 });
 
 test("pledge contracts are optional in the add/edit form", () => {

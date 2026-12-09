@@ -29,6 +29,7 @@ const APPLICATION_COLLATERAL_PICKER_FILTERS = [
   ["type", "Вид залога"],
   ["profileIdentifier", "Профильный идентификатор"],
   ["name", "Наименование"],
+  ["address", "Адрес объекта"],
   ["pledgeContractNumber", "Номер договора залога"],
   ["pledgorName", "Наименование Залогодателя"],
   ["pledgorInn", "ИНН Залогодателя"]
@@ -5276,7 +5277,7 @@ function saveRegistryColumnPreferences(scope, partition, preferences) {
   }
 }
 
-function renderRegistryColumnSettings(columns, scope, partition = "") {
+function renderRegistryColumnSettings(columns, scope, partition = "", options = {}) {
   const preferenceKey = getRegistryColumnPreferenceKey(scope, partition);
   const preferences = getRegistryColumnPreferences(scope, partition);
   const ordered = getOrderedRegistryColumns(columns, scope, partition);
@@ -5288,14 +5289,14 @@ function renderRegistryColumnSettings(columns, scope, partition = "") {
     <div class="registry-column-settings" data-registry-column-settings>
       <button type="button" class="btn btn-secondary registry-column-settings-toggle" data-action="toggle-registry-column-settings" data-scope="${escapeHtml(scope)}" data-partition="${escapeHtml(partition)}" aria-label="Настроить отображение столбцов" title="Настроить отображение столбцов" aria-expanded="${open}" aria-controls="${escapeHtml(menuId)}"><span class="registry-column-settings-chevron" aria-hidden="true"></span></button>
       <div class="registry-column-settings-menu" id="${escapeHtml(menuId)}"${open ? "" : " hidden"}>
-        <strong>Отображаемые столбцы</strong>
+        ${options.showTitle === false ? "" : "<strong>Отображаемые столбцы</strong>"}
         <div class="registry-column-settings-options">
           ${ordered.map((column) => {
             const checked = !hidden.has(column.key);
             return `<label><input type="checkbox" data-registry-column-visibility data-scope="${escapeHtml(scope)}" data-partition="${escapeHtml(partition)}" data-column-key="${escapeHtml(column.key)}" ${checked ? "checked" : ""} ${checked && visibleCount === 1 ? "disabled" : ""} /><span>${escapeHtml(column.label)}</span></label>`;
           }).join("")}
         </div>
-        <button type="button" class="registry-column-settings-reset" data-action="reset-registry-column-settings" data-scope="${escapeHtml(scope)}" data-partition="${escapeHtml(partition)}">Сбросить настройки</button>
+        ${options.showReset === false ? "" : `<button type="button" class="registry-column-settings-reset" data-action="reset-registry-column-settings" data-scope="${escapeHtml(scope)}" data-partition="${escapeHtml(partition)}">Сбросить настройки</button>`}
       </div>
     </div>
   `;
@@ -7384,6 +7385,10 @@ function canCompleteTask(task) {
   return ["В работе", "Ожидание", "Отложена"].includes(task?.status);
 }
 
+function canReopenTask(task, role = getRole()) {
+  return Boolean(task && isTaskClosed(task) && isManagerRole(role));
+}
+
 function canUseRouteAction(task) {
   return task?.status === "В работе" && !isTaskClosed(task);
 }
@@ -8559,15 +8564,8 @@ function renderTaskCollateralContext(task, collaterals, activeCollateral) {
   return renderTaskCollateralObjectsInfo(task, collaterals, activeCollateral, {
     sourceTask: task,
     headerActions: renderTaskCollateralActions(task, collaterals, activeCollateral),
-    showActiveCollateralBadgeInActions: true,
     emptyRowText: "В задаче пока нет связанных объектов залога."
   });
-}
-
-function renderTaskActiveCollateralBadge(collateral) {
-  if (!collateral) return "";
-  const identifier = getCollateralObjectIdentifier(collateral);
-  return `<span class="task-active-collateral-badge">Активен: ${escapeHtml(identifier || "-")}</span>`;
 }
 
 function renderTaskCollateralActions(task, collaterals = [], activeCollateral = null) {
@@ -8578,7 +8576,6 @@ function renderTaskCollateralActions(task, collaterals = [], activeCollateral = 
   return `
     <div class="inline-actions application-collateral-actions task-collateral-actions">
       <button class="btn btn-secondary" data-action="edit-task-collateral" data-task="${escapeHtml(task.id)}" ${selectedCollateralId ? `data-collateral="${escapeHtml(selectedCollateralId)}"` : "disabled"}>Редактировать объект залога</button>
-      ${renderTaskActiveCollateralBadge(selectedCollateral)}
     </div>
   `;
 }
@@ -8624,7 +8621,7 @@ function getTaskCollateralVisibleColumns(options = {}) {
 
 function renderTaskCollateralColumnSettings(options = {}) {
   const partition = getTaskCollateralColumnSettingsPartition(options);
-  return `<div class="task-collateral-column-settings">${renderRegistryColumnSettings(getTaskCollateralColumns(options), "taskCollateralObjects", partition)}</div>`;
+  return `<div class="task-collateral-column-settings">${renderRegistryColumnSettings(getTaskCollateralColumns(options), "taskCollateralObjects", partition, { showTitle: false, showReset: false })}</div>`;
 }
 
 function renderTaskCollateralVisibleCells(columns, cells) {
@@ -8642,14 +8639,12 @@ function renderTaskCollateralObjectsInfo(task, collaterals, activeCollateral, op
   const allowApplicationRemove = options.allowApplicationRemove === true;
   const tableColumns = getTaskCollateralVisibleColumns({ showExclusionColumn, allowApplicationRemove });
   const columnCount = tableColumns.length;
-  const tableMinWidth = tableColumns.reduce((total, column) => total + column.width, 0);
+  const tableColumnWeightTotal = tableColumns.reduce((total, column) => total + column.width, 0) || 1;
   const scrollClass = collaterals.length > 10 ? "is-scrollable" : "";
   const note = options.note || (!hasCollaterals
     ? "0 объектов"
     : !availableCollaterals.length
     ? "Нет доступных объектов"
-    : selectable && !options.showActiveCollateralBadgeInActions
-    ? `Активен: ${getCollateralObjectIdentifier(availableCollaterals.find((item) => item.id === activeCollateral?.id) || availableCollaterals[0]) || "-"}`
     : "");
   const rowOptions = { ...options, selectable, canMarkExcluded, showExclusionColumn, columnCount, visibleColumns: tableColumns };
   const collateralGroups = hasCollaterals ? buildTaskCollateralGroups(collaterals) : [];
@@ -8673,15 +8668,16 @@ function renderTaskCollateralObjectsInfo(task, collaterals, activeCollateral, op
       <div class="panel-title">
         <div><h2 class="shared-component-title">Информация по объектам залога</h2></div>
         <div class="task-collateral-title-side">
-          ${note ? `<span class="panel-note${selectable && note.startsWith("Активен:") ? " task-active-collateral-badge" : ""}">${escapeHtml(note)}</span>` : ""}
+          ${note ? `<span class="panel-note">${escapeHtml(note)}</span>` : ""}
           ${hasCollaterals ? `<div class="task-collateral-total-summary"><span>Всего: ${collateralCount} ${pluralize(collateralCount, "объект", "объекта", "объектов")}</span><span>Общая залоговая стоимость: ${formatMoney(totalPledgeValue)}</span></div>` : ""}
           ${headerActions}
           ${renderTaskCollateralColumnSettings({ showExclusionColumn, allowApplicationRemove })}
         </div>
       </div>
       <div class="table-wrap compact-table task-collateral-table-wrap ${scrollClass}">
-        <table style="min-width:${tableMinWidth}px">
-          ${hasExpandedObjects ? `<thead><tr>${tableColumns.map((column) => `<th data-task-collateral-column="${column.key}" style="width:${column.width}px">${column.key === "remove" ? '<span class="visually-hidden">Действия</span>' : escapeHtml(column.label)}</th>`).join("")}</tr></thead>` : ""}
+        <table>
+          <colgroup>${tableColumns.map((column) => `<col data-task-collateral-column="${column.key}" style="width:${(column.width / tableColumnWeightTotal * 100).toFixed(4)}%">`).join("")}</colgroup>
+          ${hasExpandedObjects ? `<thead><tr>${tableColumns.map((column) => `<th data-task-collateral-column="${column.key}">${column.key === "remove" ? '<span class="visually-hidden">Действия</span>' : escapeHtml(column.label)}</th>`).join("")}</tr></thead>` : ""}
           <tbody>${groupedRows}</tbody>
         </table>
       </div>
@@ -8938,7 +8934,7 @@ function renderTaskCollateralRow(task, item, activeCollateral, options = {}) {
   const cell = (key, contents, className = "") => {
     const column = availableColumns.find((candidate) => candidate.key === key);
     if (!column) return "";
-    return `<td data-task-collateral-column="${key}"${className ? ` class="${className}"` : ""} style="width:${column.width}px">${contents}</td>`;
+    return `<td data-task-collateral-column="${key}" data-label="${escapeHtml(column.label)}"${className ? ` class="${className}"` : ""}>${contents}</td>`;
   };
   const cells = {
     number: cell("number", `<button class="link task-collateral-cell task-collateral-number" data-route="${escapeHtml(getTaskCollateralCardRoute(task, item.id, options))}">${escapeHtml(pledgeNumber)}</button>`),
@@ -9556,10 +9552,10 @@ function renderMobileInspectionReworkModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal compact-confirm-modal" role="dialog" aria-modal="true" aria-labelledby="mobileInspectionReworkTitle">
-        <div class="modal-head"><h2 id="mobileInspectionReworkTitle">Отправить результат на доработку</h2><button type="button" class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2 id="mobileInspectionReworkTitle">Отправить результат на доработку</h2></div>
         <label>Объект залога<input value="${escapeHtml(`${getCollateralObjectIdentifier(collateral) || collateral.id} · ${getCollateralName(collateral)}`)}" readonly></label>
         <label>Комментарий *<textarea id="mobileInspectionReworkComment" required maxlength="1000" placeholder="Укажите, что необходимо исправить"></textarea></label>
-        <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Отменить</button><button type="button" class="btn btn-primary" data-action="submit-mobile-inspection-rework" data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(collateral.id)}">Отправить на доработку</button></div>
+        <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button><button type="button" class="btn btn-primary" data-action="submit-mobile-inspection-rework" data-task="${escapeHtml(task.id)}" data-collateral="${escapeHtml(collateral.id)}">Отправить на доработку</button></div>
       </section>
     </div>
   `;
@@ -12582,11 +12578,11 @@ function getTaskDocumentDedupKey(doc) {
 function renderTaskExpertConclusion(task, collaterals = getTaskCollaterals(task)) {
   const defaults = getTaskExpertDefaults(task, collaterals);
   const template = getSelectedTaskExpertTemplate(task, collaterals);
-  const canGenerate = canGenerateTaskExpertConclusion(task, template, collaterals);
+  const hasPrintForm = !/не формирует|отсутствует/i.test(String(template?.name || ""));
+  const canGenerate = task.status === "В работе" && hasPrintForm;
   const expertAttachment = getTaskExpertAttachment(task);
   const expertAttrs = (field) => `data-task-expert="${field}" data-task="${escapeHtml(task.id)}"`;
   const inspectionTask = isInspectionWorkTaskType(task.type);
-  const inspectionActAttachment = inspectionTask ? getTaskExpertAttachment(task, "inspectionAct") : null;
   const expertOutcome = task.expertOutcome || (inspectionTask ? "" : getTaskExpertConclusionOutcome(defaults.result));
   const conclusionDate = task.expertDocumentDate || expertAttachment?.documentDate || expertAttachment?.date || "";
   const conclusionFields = [
@@ -12594,6 +12590,7 @@ function renderTaskExpertConclusion(task, collaterals = getTaskCollaterals(task)
     { label: "Ответственный", value: task.assignee || "-", readonly: true },
     { label: "Итог заключения", value: expertOutcome, type: "select", options: getTaskPrintResultOptions(task), emptyOption: inspectionTask, attrs: expertAttrs("expertOutcome") }
   ];
+  const attachmentTitle = hasPrintForm ? template.name : "Экспертное заключение по задаче";
   return `
     <section class="panel expert-conclusion-panel">
       <div class="panel-title">
@@ -12605,8 +12602,8 @@ function renderTaskExpertConclusion(task, collaterals = getTaskCollaterals(task)
         <label>Комментарии<textarea data-task-expert="expertComment" data-task="${task.id}">${escapeHtml(task.expertComment ?? defaults.comment)}</textarea></label>
         <label>Выводы<textarea data-task-expert="expertConclusion" data-task="${task.id}">${escapeHtml(task.expertConclusion ?? defaults.conclusion)}</textarea></label>
         <div class="expert-conclusion-attachment">
-          ${renderTaskExpertAttachmentRow(task, expertAttachment)}
-          ${inspectionTask ? renderTaskExpertAttachmentRow(task, inspectionActAttachment, { category: "inspectionAct", title: "Акт выездного осмотра" }) : ""}
+          ${hasPrintForm ? "" : `<div class="task-no-print-form">${escapeHtml(template.name)}</div>`}
+          ${renderTaskExpertAttachmentRow(task, expertAttachment, { title: attachmentTitle })}
         </div>
       </div>
     </section>
@@ -13315,17 +13312,15 @@ function updateInspectionExceptionField(fieldEl) {
   persistTaskState();
 }
 
-function getTaskExpertAttachment(task, category = "expertConclusion") {
+function getTaskExpertAttachment(task) {
   const documents = (task.documents || [])
     .map((doc, index) => ({ ...doc, __documentIndex: index }));
-  return documents.find((doc) => category === "inspectionAct"
-    ? doc.category === "inspectionAct" || doc.title === "Акт выездного осмотра"
-    : doc.category === "expertConclusion" || doc.title === "Файл экспертного заключения" || doc.title === "Экспертное заключение по задаче") || null;
+  return documents.find((doc) => doc.category === "expertConclusion" || doc.title === "Файл экспертного заключения" || doc.title === "Экспертное заключение по задаче") || null;
 }
 
-function renderTaskExpertAttachmentRow(task, attachment, { category = "expertConclusion", title = "Экспертное заключение по задаче" } = {}) {
+function renderTaskExpertAttachmentRow(task, attachment, { title = "Экспертное заключение по задаче" } = {}) {
   const hasFile = Boolean(attachment?.name);
-  const row = attachment || {
+  const row = attachment ? { ...attachment, title } : {
     title,
     name: "",
     target: "task",
@@ -13339,9 +13334,14 @@ function renderTaskExpertAttachmentRow(task, attachment, { category = "expertCon
         <span>${hasFile ? escapeHtml(row.name) : "Файл еще не прикреплен"}</span>
         <small>Задача: ${escapeHtml(task.id)} · ${escapeHtml(row.status || "Ожидает файл")}</small>
       </div>
-      <div class="document-file-meta">${badge("Дополнительный", "neutral")}${hasFile ? badge("Файл", "ok") : badge("Нет файла", "neutral")}</div>
       <div class="document-row-actions">
         ${hasFile ? `
+          <button type="button" class="doc-preview-button" data-action="preview-task-expert-document" data-task="${escapeHtml(task.id)}" title="Просмотреть документ" aria-label="Просмотреть документ ${escapeHtml(row.name)}">
+            <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
+              <path d="M2 12s3.6-6 10-6 10 6 10 6-3.6 6-10 6-10-6-10-6Z"></path>
+              <circle cx="12" cy="12" r="2.5"></circle>
+            </svg>
+          </button>
           <a class="doc-download-button" href="${createDocumentDownloadHref(row, "task", task.id)}" download="${escapeHtml(row.name)}" title="Скачать файл" aria-label="Скачать файл ${escapeHtml(row.name)}">
             <svg viewBox="0 0 24 24" aria-hidden="true" focusable="false">
               <path d="M12 3v12m0 0 4-4m-4 4-4-4M5 21h14"></path>
@@ -13353,9 +13353,9 @@ function renderTaskExpertAttachmentRow(task, attachment, { category = "expertCon
             </svg>
           </button>
         ` : ""}
-        <label class="doc-add-button ${hasFile ? "secondary" : ""}" title="Прикрепить файл">+
-          <input type="file" data-task-expert-file="${escapeHtml(task.id)}" data-task-expert-file-kind="${escapeHtml(category)}">
-        </label>
+        ${hasFile ? "" : `<label class="doc-add-button" title="Прикрепить файл">+
+          <input type="file" data-task-expert-file="${escapeHtml(task.id)}">
+        </label>`}
       </div>
     </div>
   `;
@@ -13415,6 +13415,24 @@ function getTaskExpertCollateralScopeText(collaterals = []) {
   return `${collaterals.length} ${pluralize(collaterals.length, "объекту", "объектам", "объектам")} залога`;
 }
 
+function getTaskExpertDocumentPreviewText(task, attachment, template) {
+  if (Array.isArray(attachment?.content)) return attachment.content.join("\n");
+  if (attachment?.content) return String(attachment.content);
+  return [
+    template?.name || attachment?.title || "Экспертное заключение",
+    "",
+    `Файл: ${attachment?.name || "-"}`,
+    `Задача: ${task.id}`,
+    `Ответственный: ${task.assignee || "-"}`,
+    `Дата заключения: ${formatRegistryDateTime(task.expertDocumentDate || attachment?.documentDate)}`,
+    `Итог заключения: ${task.expertOutcome || "-"}`,
+    `Комментарии: ${task.expertComment || "-"}`,
+    `Выводы: ${task.expertConclusion || "-"}`,
+    "",
+    "Содержимое загруженного файла в прототипе не сохраняется; показаны доступные сведения о документе."
+  ].join("\n");
+}
+
 function getTaskPrintResultOptions(task) {
   return ["Положительное", "Положительное с замечаниями", "Отрицательное"];
 }
@@ -13463,53 +13481,38 @@ function getSelectedTaskExpertTemplate(task, collaterals = getTaskCollaterals(ta
 }
 
 function getDefaultTaskExpertTemplate(task, collaterals = getTaskCollaterals(task)) {
-  if (isRevaluationTaskType(task?.type)) return { id: "corporate-value-conclusion", name: "Корп_Заключение ОБРАЗЕЦ.doc" };
-  if (isInspectionCardTaskType(task.type) || isMobileInspectionTaskType(task.type)) {
-    return isDocumentaryInspectionTask(task)
-      ? { id: "documentary-no-print-form", name: "Залоговый модуль не формирует печатную форму." }
-      : getPhysicalInspectionPrintTemplate(collaterals);
+  const noForm = { id: "no-print-form", name: "Залоговый модуль не формирует печатную форму." };
+  if (!task?.type) return noForm;
+  if (isPledgeOperationTaskType(task.type) || /документарный контроль/i.test(String(task.type))) return noForm;
+  if (isInspectionWorkTaskType(task.type)) {
+    return isDocumentaryInspectionTask(task) ? noForm : getPhysicalInspectionPrintTemplate(collaterals);
   }
-  if (isDefectInspectionTaskType(task.type)) return { id: "defect-no-print-form", name: "Автоматизированная печатная форма отсутствует" };
-  if (isPledgeOperationTaskType(task.type)) return { id: "pledge-registration-no-print-form", name: "Залоговый модуль не формирует печатную форму." };
-  return { id: "expert-conclusion", name: "Экспертное заключение по задаче" };
+  if (isValuationTaskType(task.type)) {
+    const types = uniqueItems(collaterals.map((collateral) => String(collateral?.type || "").trim()).filter(Boolean));
+    if (types.length === 1 && isRealEstateCollateralType(types[0])) {
+      return { id: "corporate-value-conclusion", name: "ЗАКЛЮЧЕНИЕ о рыночной, залоговой и справедливой стоимости имущества" };
+    }
+  }
+  return noForm;
 }
 
 function getPhysicalInspectionPrintTemplate(collaterals = []) {
-  const type = collaterals.length === 1 ? collaterals[0]?.type : "";
-  if (isVehicleLikeCollateralType(type) || /прочие движимые/i.test(String(type || ""))) return { id: "inspection-vehicle-act", name: "Акт осмотра ТС/СМ" };
-  if (type === "Оборудование") return { id: "inspection-equipment-act", name: "Акт осмотра оборудования" };
-  if (isRealEstateCollateralType(type)) return { id: "inspection-realty-act", name: "Акт осмотра недвижимости" };
-  if (type === "Товары в обороте") return { id: "inspection-goods-act", name: "Акт осмотра товара в обороте по справке" };
-  if (["Воздушные суда", "Животные", "Имущественные права (требования)"].includes(type)) {
-    return { id: "inspection-no-print-form", name: "Залоговый модуль не формирует печатную форму." };
+  const types = uniqueItems(collaterals.map((collateral) => String(collateral?.type || "").trim()).filter(Boolean));
+  if (types.length !== 1) return { id: "inspection-no-print-form", name: "Залоговый модуль не формирует печатную форму." };
+  const type = types[0];
+  if (/автотранспорт|транспортн.*средств|прицеп|полуприцеп|самоход|спецтехник|прочие движимые/i.test(type)) {
+    return { id: "inspection-vehicle-act", name: "Акт осмотра ТС/СМ" };
   }
-  return { id: "inspection-conclusion", name: "Заключение по результатам осмотра имущества" };
+  if (/оборуд/i.test(type)) return { id: "inspection-equipment-act", name: "Акт осмотра оборудования" };
+  if (isRealEstateCollateralType(type)) return { id: "inspection-realty-act", name: "Акт осмотра недвижимости" };
+  if (/товар.*оборот|оборот.*товар/i.test(type)) return { id: "inspection-goods-act", name: "Акт осмотра товара в обороте по справке" };
+  if (/железнодорож|подвижн.*состав/i.test(type)) return { id: "inspection-railway-act", name: "Акт осмотра ж/д транспорта" };
+  if (/плавуч/i.test(type)) return { id: "inspection-floating-structure-act", name: "Акт осмотра" };
+  return { id: "inspection-no-print-form", name: "Залоговый модуль не формирует печатную форму." };
 }
 
 function getTaskExpertTemplateOptions(task, collaterals = getTaskCollaterals(task)) {
-  const options = [
-    getDefaultTaskExpertTemplate(task, collaterals),
-    { id: "expert-conclusion", name: "Экспертное заключение по задаче" }
-  ];
-  if (isInspectionCardTaskType(task.type) || isMobileInspectionTaskType(task.type)) {
-    if (isDocumentaryInspectionTask(task)) {
-      options.push({ id: "documentary-no-print-form", name: "Залоговый модуль не формирует печатную форму." });
-    } else {
-      options.push(
-        { id: "inspection-vehicle-act", name: "Акт осмотра ТС/СМ" },
-        { id: "inspection-equipment-act", name: "Акт осмотра оборудования" },
-        { id: "inspection-realty-act", name: "Акт осмотра недвижимости" },
-        { id: "inspection-goods-act", name: "Акт осмотра товара в обороте по справке" }
-      );
-    }
-  }
-  if (isRevaluationTaskType(task.type)) {
-    options.push(
-      { id: "corporate-value-conclusion", name: "Корп_Заключение ОБРАЗЕЦ.doc" }
-    );
-  }
-  if (isPledgeOperationTaskType(task.type)) options.push({ id: "pledge-registration-kit", name: "Комплект данных для регистрации залога" });
-  return uniqueOptionsById(options);
+  return [getDefaultTaskExpertTemplate(task, collaterals)];
 }
 
 function uniqueOptionsById(options = []) {
@@ -13960,11 +13963,14 @@ function getTaskRouteText(task) {
 
 function getTaskRouteActionButtons(task) {
   const actions = [];
+  if (canReopenTask(task, getRole())) {
+    actions.push(`<button class="btn btn-secondary" data-action="open-reopen-task" data-task="${escapeHtml(task.id)}">Переоткрыть</button>`);
+  }
   if (canUseRouteAction(task)) {
     actions.push(`<button class="btn btn-secondary" data-action="open-return-initiator" data-task="${escapeHtml(task.id)}">Вернуть на инициатора</button>`);
   }
   if (canUseRouteAction(task) && canSendTaskToRevision(getRole())) {
-    actions.push(`<button class="btn btn-secondary" data-action="task-return" data-task="${escapeHtml(task.id)}">Отправить на доработку</button>`);
+    actions.push(`<button class="btn btn-secondary" data-action="open-task-revision" data-task="${escapeHtml(task.id)}">Отправить на доработку</button>`);
   }
   if (canUseRouteAction(task) && (isInspectionTaskType(task.type) || isMonitoringTaskType(task.type))) {
     actions.push(`<button class="btn btn-secondary" data-action="create-followup-task" data-task="${escapeHtml(task.id)}" data-task-type="${escapeHtml(getRouteValuationTaskType(task))}">Создать задачу на оценку</button>`);
@@ -19309,6 +19315,7 @@ function getCollateralContractTableRows(collateral) {
     const amountFromPledge = !amountFromContract && hasValue(amount);
     rows.push({
       product: normalizeCollateralContractProduct(contract?.product || item?.product),
+      creditContractId: contract?.id || "",
       creditContractNumber: contract?.number || contract?.id || "",
       creditContractDate: contract?.startDate || contract?.date || "",
       pledgeContractNumber: item?.number || "",
@@ -19402,6 +19409,7 @@ function getTaskCollateralContractRows(collaterals = []) {
           if (matches.length) matches.forEach(addRow);
           else addRow({
             product: normalizeCollateralContractProduct(contract.product),
+            creditContractId: contract.id || deal.contractId || "",
             creditContractNumber: creditNumber,
             creditContractDate: contract.startDate || deal.contractDate || "",
             pledgeContractNumber: link.number,
@@ -19420,6 +19428,7 @@ function getTaskCollateralContractRows(collaterals = []) {
       if (emptyPledgeRows.length) emptyPledgeRows.forEach(addRow);
       else addRow({
         product: normalizeCollateralContractProduct(contract.product),
+        creditContractId: contract.id || deal.contractId || "",
         creditContractNumber: creditNumber,
         creditContractDate: contract.startDate || deal.contractDate || "",
         pledgeContractNumber: "",
@@ -19449,27 +19458,69 @@ function getTaskCollateralContractRows(collaterals = []) {
   return [...rows.values()];
 }
 
+function getTaskCollateralContractDisplayRows(rows = []) {
+  const grouped = new Map();
+  rows.forEach((row) => {
+    const creditId = String(row.creditContractId || "").trim();
+    const creditNumber = String(row.creditContractNumber || "").trim();
+    const creditDate = String(row.creditContractDate || "").trim();
+    const unidentifiedKey = JSON.stringify([
+      "unidentified-credit",
+      creditDate,
+      String(row.product || "").trim().toLocaleLowerCase("ru-RU"),
+      String(row.currency || "").trim().toLocaleLowerCase("ru-RU")
+    ]);
+    // Amount is not part of identity because it can differ across collateral rows.
+    const key = creditId
+      ? `id:${creditId.toLocaleLowerCase("ru-RU")}`
+      : creditNumber
+        ? `number:${creditNumber.toLocaleLowerCase("ru-RU")}`
+        : unidentifiedKey;
+    let group = grouped.get(key);
+    if (!group) {
+      group = { ...row, pledgeContractsByKey: new Map() };
+      grouped.set(key, group);
+    } else {
+      ["product", "creditContractId", "creditContractDate", "amount", "currency"].forEach((field) => {
+        if ((group[field] === null || group[field] === undefined || group[field] === "") && row[field] !== null && row[field] !== undefined && row[field] !== "") {
+          group[field] = row[field];
+        }
+      });
+    }
+    const pledgeNumber = String(row.pledgeContractNumber || "").trim();
+    const pledgeDate = String(row.pledgeContractDate || "").trim();
+    if (!pledgeNumber && !pledgeDate) return;
+    const pledgeKey = JSON.stringify([pledgeNumber.toLocaleLowerCase("ru-RU"), pledgeDate]);
+    if (!group.pledgeContractsByKey.has(pledgeKey)) {
+      group.pledgeContractsByKey.set(pledgeKey, { number: pledgeNumber, date: pledgeDate });
+    }
+  });
+  return [...grouped.values()].map(({ pledgeContractsByKey, ...row }) => ({
+    ...row,
+    pledgeContracts: [...pledgeContractsByKey.values()]
+  }));
+}
+
 function renderTaskCollateralContractsTab(collaterals = []) {
   const task = arguments[1] || null;
-  const rows = getTaskCollateralContractRows(collaterals, task);
+  const rows = getTaskCollateralContractDisplayRows(getTaskCollateralContractRows(collaterals, task));
   return `
     <section class="panel table-panel task-collateral-contracts-panel">
       <h2 class="shared-component-title">Договоры и обеспечения</h2>
-      <div class="table-wrap compact-table">
-        <table class="collateral-deals-table">
-          <thead><tr><th>Продукт</th><th>Номер кредитного договора</th><th>Дата кредитного договора</th><th>Договор залога</th><th>Дата договора залога</th><th>Сумма/лимит</th><th>Валюта</th><th>Связан с заявкой</th></tr></thead>
+      <div class="application-deals-table-wrap">
+        <table class="application-deals-table task-application-deals-table">
+          <thead><tr>${APPLICATION_DEAL_COLUMNS.map((label) => `<th>${escapeHtml(label)}</th>`).join("")}<th>Договоры залога</th><th>Связан с заявкой</th></tr></thead>
           <tbody>${rows.length ? rows.map((row) => `
             <tr>
-              <td>${escapeHtml(row.product || "-")}</td>
-              <td>${escapeHtml(row.creditContractNumber || "-")}</td>
-              <td>${escapeHtml(formatRegistryDateTime(row.creditContractDate))}</td>
-              <td>${escapeHtml(row.pledgeContractNumber || "-")}</td>
-              <td>${escapeHtml(formatRegistryDateTime(row.pledgeContractDate))}</td>
-              <td>${escapeHtml(formatCollateralContractAmount(row.amount))}</td>
-              <td>${escapeHtml(row.currency || "-")}</td>
-              <td class="task-deal-link-cell">${renderApplicationDealLinkIndicator(row, "task")}</td>
+              <td>${escapeHtml(row.product || "")}</td>
+              <td>${escapeHtml(row.creditContractNumber || "")}</td>
+              <td>${escapeHtml(row.creditContractDate ? formatDocumentDateCell(row.creditContractDate) : "")}</td>
+              <td>${escapeHtml(row.amount ? Number(row.amount).toLocaleString("ru-RU") : "")}</td>
+              <td>${escapeHtml(row.currency || "")}</td>
+              <td>${escapeHtml(row.pledgeContracts.map((item) => [item.number, item.date ? `от ${formatDocumentDateCell(item.date)}` : ""].filter(Boolean).join(" ")).filter(Boolean).join(", ") || "-")}</td>
+              <td class="application-deal-include-cell">${renderApplicationDealLinkIndicator(row, "task")}</td>
             </tr>
-          `).join("") : `<tr><td colspan="8"><div class="empty-state compact">У объектов задачи договоры и обеспечения не указаны.</div></td></tr>`}</tbody>
+          `).join("") : `<tr><td colspan="7"><div class="empty-state compact">У объектов задачи договоры и обеспечения не указаны.</div></td></tr>`}</tbody>
         </table>
       </div>
     </section>
@@ -20905,8 +20956,7 @@ function renderApplicationCollateralActions(collaterals = [], allowEdit = true, 
   return `
     <div class="inline-actions application-collateral-actions">
       <button class="btn btn-secondary" data-action="open-collateral-registry-picker" data-context="application">Выбрать объект залога</button>
-      ${allowEdit ? `<button class="btn btn-secondary" data-action="edit-application-collateral" ${(application?.id || application?.number) ? `data-application="${escapeHtml(application.id || application.number)}" ` : "data-application-create=\"true\" "}${canEdit ? `data-collateral="${escapeHtml(selectedId)}"` : "disabled"}>Редактировать объект залога</button>` : ""}
-      ${canEdit ? renderTaskActiveCollateralBadge(selectedCollateral) : ""}
+      <button class="btn btn-secondary" data-action="edit-application-collateral" ${(application?.id || application?.number) ? `data-application="${escapeHtml(application.id || application.number)}" ` : "data-application-create=\"true\" "}${selectedId ? `data-collateral="${escapeHtml(selectedId)}" ` : ""}${canEdit ? "" : "disabled"}>Редактировать объект залога</button>
       <button class="btn btn-secondary" data-action="open-task-import-collaterals" data-context="applicationCreate">Загрузить объекты из таблицы</button>
     </div>
   `;
@@ -20926,7 +20976,6 @@ function renderApplicationCollateralObjectsInfo(draftTask, collaterals, activeCo
     selectedCollateralId,
     sourceApplication: application,
     headerActions: renderApplicationCollateralActions(collaterals, allowEdit, selectedCollateral, application),
-    showActiveCollateralBadgeInActions: allowEdit,
     emptyHint: "Залоги привязываются к заявке в целом.",
     emptyRowText: "Объекты залога не выбраны. Выберите объект залога или загрузите объекты из таблицы."
   });
@@ -22305,6 +22354,7 @@ function getCollateralPickerValues(collateral) {
     type: getCollateralTypeLabel(collateral),
     profileIdentifier: getCollateralObjectIdentifier(collateral),
     name: getCollateralName(collateral),
+    address: getCollateralRegistryAddress(collateral),
     pledgeContractNumber,
     pledgorName: pledgor.name || collateral?.clientName || "",
     pledgorInn: pledgor.idn || collateral?.clientId || ""
@@ -22334,7 +22384,7 @@ function renderCollateralRegistryPickerModal() {
     ? hasApplicationSearch ? filterCollateralPickerRows(state.data.collaterals, filters) : []
     : state.data.collaterals.filter((item) => {
       const values = getCollateralPickerValues(item);
-      const haystack = [item.id, values.type, values.profileIdentifier, values.pledgeContractNumber, item.description, item.address, item.clientName, item.clientId].join(" ");
+      const haystack = [item.id, values.type, values.profileIdentifier, values.pledgeContractNumber, item.description, values.address, item.clientName, item.clientId].join(" ");
       return matches(haystack, search);
     });
   const tableRows = rows.length
@@ -22347,6 +22397,7 @@ function renderCollateralRegistryPickerModal() {
             <td>${escapeHtml(values.type)}</td>
             <td>${escapeHtml(values.profileIdentifier)}</td>
             <td>${escapeHtml(values.name)}</td>
+            <td>${escapeHtml(values.address || "-")}</td>
             <td>${escapeHtml(values.pledgeContractNumber || "-")}</td>
             <td>${escapeHtml(values.pledgorName || "-")}</td>
             <td>${escapeHtml(values.pledgorInn || "-")}</td>
@@ -22367,11 +22418,11 @@ function renderCollateralRegistryPickerModal() {
     }).join("")
     : isApplicationContext && !hasApplicationSearch
       ? ""
-      : `<tr><td class="collateral-picker-empty" colspan="${isApplicationContext ? 7 : 8}">${isApplicationContext ? "По заданным параметрам объекты залога не найдены." : "По заданным параметрам объекты залога не найдены."}</td></tr>`;
+      : `<tr><td class="collateral-picker-empty" colspan="8">По заданным параметрам объекты залога не найдены.</td></tr>`;
   return `
     <div class="modal-backdrop">
       <section class="modal wide">
-        <div class="modal-head"><h2>Выбрать объект залога</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2>Выбрать объект залога</h2></div>
         <p class="hint">${isTaskCardContext ? "Выбранные объекты будут привязаны к текущей задаче." : "Выбранные объекты будут привязаны к заявке в целом."}</p>
         ${isApplicationContext ? `
           <div class="application-collateral-picker-filters">
@@ -22389,13 +22440,14 @@ function renderCollateralRegistryPickerModal() {
         <div class="table-wrap collateral-picker-table">
           <table>
             <thead><tr>${isApplicationContext
-              ? `<th></th><th>Вид залога</th><th>Профильный идентификатор</th><th>Наименование</th><th>Номер договора залога</th><th>Наименование Залогодателя</th><th>ИНН Залогодателя</th>`
+              ? `<th></th><th>Вид залога</th><th>Профильный идентификатор</th><th>Наименование</th><th>Адрес объекта</th><th>Номер договора залога</th><th>Наименование Залогодателя</th><th>ИНН Залогодателя</th>`
               : "<th></th><th>ID</th><th>Вид залога</th><th>Профильный идентификатор</th><th>Объект</th><th>Залогодатель</th><th>Залоговая стоимость</th><th>Риск</th>"}</tr></thead>
             <tbody>${tableRows}</tbody>
           </table>
         </div>
         <div class="modal-actions">
           ${isApplicationContext && hasApplicationSearch && !rows.length ? '<button class="btn btn-secondary" data-action="open-new-collateral-from-picker">Добавить новый объект</button>' : ""}
+          <button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button>
           <button class="btn btn-primary" data-action="submit-collateral-picker">Добавить выбранные</button>
         </div>
       </section>
@@ -23136,7 +23188,7 @@ function renderNewCollateralModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal wide new-collateral-modal" aria-labelledby="newCollateralTitle">
-        <div class="modal-head"><h2 id="newCollateralTitle">${isEditing ? "Редактировать объект залога" : "Добавить объект залога"}</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2 id="newCollateralTitle">${isEditing ? "Редактировать объект залога" : "Добавить объект залога"}</h2></div>
         ${hint ? `<p class="hint">${escapeHtml(hint)}</p>` : ""}
         <fieldset class="new-collateral-section">
           <legend>1. Идентификация объекта</legend>
@@ -23216,7 +23268,7 @@ function renderNewCollateralModal() {
             ? renderDocumentWidget({ context: "collateralDraft", ownerId: "NEW-COLLATERAL-DRAFT", documents: draft.documents || [], activeCollateral: documentCollateral, title: "Документы по объекту", subtitle: "Файлы карточки залога", description: "Типы документов показаны для выбранного вида залога." })
             : `<section class="panel document-widget"><div class="panel-title"><div><h2>Документы по объекту</h2><p class="hint">Выберите вид залога, чтобы отобразить соответствующие типы документов.</p></div></div></section>`}
         </section>
-        <div class="modal-actions"><button class="btn btn-primary" data-action="submit-new-collateral">${isEditing ? "Сохранить изменения" : isRegistryContext ? "Добавить в реестр" : "Добавить объект"}</button></div>
+        <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button><button class="btn btn-primary" data-action="submit-new-collateral">${isEditing ? "Сохранить изменения" : isRegistryContext ? "Добавить в реестр" : "Добавить объект"}</button></div>
       </section>
     </div>
   `;
@@ -23384,7 +23436,7 @@ function renderPledgeContractDeactivationModal() {
         </div>
         <label>Комментарий *<textarea id="pledgeContractDeactivationComment" required maxlength="1000" placeholder="Укажите причину деактивации связи"></textarea></label>
         <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" data-action="cancel-pledge-contract-deactivation">Отменить</button>
+          <button type="button" class="btn btn-secondary" data-action="cancel-pledge-contract-deactivation">Отмена</button>
           <button type="button" class="btn btn-primary" data-action="submit-pledge-contract-deactivation">Сохранить</button>
         </div>
       </section>
@@ -23395,6 +23447,18 @@ function renderPledgeContractDeactivationModal() {
 function cancelPledgeContractDeactivation() {
   const editorModal = state.modal?.editorModal;
   state.modal = editorModal ? { ...editorModal } : null;
+}
+
+function handleModalCancelAction(action) {
+  if (["close-modal", "cancel-application-collateral-exclusion", "cancel-exclude-application-task"].includes(action)) {
+    state.modal = null;
+    return true;
+  }
+  if (action === "cancel-pledge-contract-deactivation") {
+    cancelPledgeContractDeactivation();
+    return true;
+  }
+  return false;
 }
 
 function submitPledgeContractDeactivation() {
@@ -23432,7 +23496,7 @@ function renderApplicationCollateralExclusionModal() {
         </div>
         <label>Комментарий *<textarea id="applicationCollateralExclusionComment" required maxlength="1000" placeholder="Укажите причину исключения"></textarea></label>
         <div class="modal-actions">
-          <button type="button" class="btn btn-secondary" data-action="cancel-application-collateral-exclusion">Отменить</button>
+          <button type="button" class="btn btn-secondary" data-action="cancel-application-collateral-exclusion">Отмена</button>
           <button type="button" class="btn btn-primary" data-action="submit-application-collateral-exclusion">Сохранить</button>
         </div>
       </section>
@@ -23454,7 +23518,7 @@ function renderImportCollateralsModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal wide">
-        <div class="modal-head"><h2>Загрузка объектов залога из таблицы</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2>Загрузка объектов залога из таблицы</h2></div>
         <p class="hint">${isApplicationContext ? "Корректные строки будут добавлены в заявку и распределены по договорам из файла." : isTaskContext ? "Корректные строки будут добавлены в пул объектов создаваемой задачи." : "Корректные новые объекты будут созданы; существующие карточки в реестре не изменяются."}</p>
         <div class="form-grid">
           <label>Вид залога *<select data-import-collateral-type><option value="">Выберите вид залога</option>${FT_COLLATERAL_TYPE_OPTIONS.map((type) => `<option value="${escapeHtml(type)}" ${modal.collateralType === type ? "selected" : ""}>${escapeHtml(type)}</option>`).join("")}</select></label>
@@ -23471,7 +23535,7 @@ function renderImportCollateralsModal() {
             }).join("")}</tbody>
           </table>`
         : `<div class="empty-state import-empty-state"><h2>${modal.fileLoaded ? "Совпадающие строки не найдены" : "Файл не загружен"}</h2><p>${modal.fileLoaded ? "В загруженной таблице нет строк выбранного вида и подвида залога." : "Сначала выберите вид и подвид залога, затем выберите Excel-файл."}</p></div>`}
-        <div class="modal-actions"><button class="btn btn-primary" data-action="confirm-import" ${rows.some((row) => row.status === "Создать" || row.updateConfirmed) ? "" : "disabled"}>Загрузить корректные строки</button></div>
+        <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button><button class="btn btn-primary" data-action="confirm-import" ${rows.some((row) => row.status === "Создать" || row.updateConfirmed) ? "" : "disabled"}>Загрузить корректные строки</button></div>
       </section>
     </div>
   `;
@@ -23481,8 +23545,32 @@ function renderMobileInspectionModal() {
   return "";
 }
 
+function renderTaskExpertDocumentPreviewModal() {
+  const task = getTask(state.modal.taskId);
+  if (!task) return "";
+  const attachment = getTaskExpertAttachment(task);
+  if (!attachment?.name) return "";
+  const collaterals = getTaskCollaterals(task);
+  const template = getSelectedTaskExpertTemplate(task, collaterals);
+  const hasPrintForm = !/не формирует|отсутствует/i.test(String(template?.name || ""));
+  const previewTemplate = hasPrintForm ? template : { ...template, name: attachment.title || "Экспертное заключение по задаче" };
+  const previewText = getTaskExpertDocumentPreviewText(task, attachment, previewTemplate);
+  return `
+    <div class="modal-backdrop">
+      <section class="modal task-expert-preview-modal" role="dialog" aria-modal="true" aria-labelledby="taskExpertPreviewTitle">
+        <div class="modal-head">
+          <div><h2 id="taskExpertPreviewTitle">Предпросмотр документа</h2><p>${escapeHtml(previewTemplate.name)} · ${escapeHtml(attachment.name)}</p></div>
+        </div>
+        <div class="task-expert-preview-sheet"><pre>${escapeHtml(previewText)}</pre></div>
+        <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button></div>
+      </section>
+    </div>
+  `;
+}
+
 function renderModal() {
   if (!state.modal) return "";
+  if (state.modal.type === "taskExpertDocumentPreview") return renderTaskExpertDocumentPreviewModal();
   if (state.modal.type === "applicationCollateralExclusion") return renderApplicationCollateralExclusionModal();
   if (state.modal.type === "pledgeContractDeactivation") return renderPledgeContractDeactivationModal();
   if (state.modal.type === "deleteApplication") {
@@ -23494,7 +23582,7 @@ function renderModal() {
           <div class="modal-head"><h2 id="deleteApplicationTitle">Удалить черновик заявки?</h2></div>
           <p>Вы действительно хотите удалить заявку ${escapeHtml(application.number || application.id)}?</p>
           <div class="modal-actions">
-            <button type="button" class="btn btn-secondary" data-action="close-modal">Отменить</button>
+            <button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button>
             <button type="button" class="btn btn-danger" data-action="confirm-delete-application" data-application="${escapeHtml(application.id)}">Удалить</button>
           </div>
         </section>
@@ -23502,6 +23590,8 @@ function renderModal() {
     `;
   }
   if (state.modal.type === "deferTask") return renderDeferTaskModal();
+  if (state.modal.type === "reopenTask") return renderReopenTaskModal();
+  if (state.modal.type === "taskRevision") return renderTaskRevisionModal();
   if (state.modal.type === "reassign") return renderReassignModal();
   if (state.modal.type === "taskParticipant") return renderTaskParticipantModal();
   if (state.modal.type === "approver") return renderApproverModal();
@@ -23523,7 +23613,7 @@ function renderModal() {
     return `
       <div class="modal-backdrop">
         <section class="modal">
-          <div class="modal-head"><h2>${escapeHtml(title)}</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+          <div class="modal-head"><h2>${escapeHtml(title)}</h2></div>
           <div class="form-grid">
             <label>Заявка<input value="${escapeHtml(applicationNumber || "-")}" readonly></label>
             <label>Залоги<input value="${escapeHtml(collateralSummary || "-")}" readonly></label>
@@ -23532,7 +23622,7 @@ function renderModal() {
             ${showInspectionMethod ? renderInspectionVisitMethodField("followupInspectionMethod", state.modal.inspectionVisitMethod || "") : ""}
           </div>
           <label>Комментарий<textarea id="followupComment">${escapeHtml(`${title} создана из маршрута ${state.modal.parentTaskId}.`)}</textarea></label>
-          <div class="modal-actions"><button class="btn btn-primary" data-action="submit-followup">Создать</button></div>
+          <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button><button class="btn btn-primary" data-action="submit-followup">Создать</button></div>
         </section>
       </div>
     `;
@@ -23555,7 +23645,7 @@ function renderInspectionBulkUpdateModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal inspection-bulk-modal" role="dialog" aria-modal="true" aria-labelledby="inspectionBulkTitle">
-        <div class="modal-head"><h2 id="inspectionBulkTitle">Заполнить данные выбранных объектов</h2><button type="button" class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2 id="inspectionBulkTitle">Заполнить данные выбранных объектов</h2></div>
         <p>Выбрано объектов: <strong>${selectedIds.length}</strong>. Значения сохраняются отдельно в каждой карточке объекта. Пустые поля не изменяют данные.</p>
         <label class="inspection-bulk-mode">Как обработать уже заполненные поля<select data-inspection-bulk-mode data-task="${escapeHtml(task.id)}">
           <option value="emptyOnly" selected>Заполнить только пустые</option>
@@ -23941,7 +24031,7 @@ function renderEgrnOrderModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal" role="dialog" aria-modal="true" aria-labelledby="egrnOrderTitle">
-        <div class="modal-head"><h2 id="egrnOrderTitle">Заказать выписку ЕГРН</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2 id="egrnOrderTitle">Заказать выписку ЕГРН</h2></div>
         <label>Объект недвижимости<select id="egrnCollateral">
           ${collaterals.map((item) => `<option value="${escapeHtml(item.id)}" ${item.id === selectedId ? "selected" : ""}>${escapeHtml(`${getCollateralObjectIdentifier(item) || item.id} · ${item.description || item.type}`)}</option>`).join("")}
         </select></label>
@@ -23964,7 +24054,7 @@ function renderApplicationPledgeContractModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal" role="dialog" aria-modal="true" aria-labelledby="applicationPledgeContractTitle">
-        <div class="modal-head"><h2 id="applicationPledgeContractTitle">${isCreate || isAdd ? "Добавить договор залога" : "Изменить договор залога"}</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2 id="applicationPledgeContractTitle">${isCreate || isAdd ? "Добавить договор залога" : "Изменить договор залога"}</h2></div>
         ${isCreate ? `
           <label>Объект залога<select id="applicationPledgeContractCollateral">
             <option value="" ${modal.collateralId ? "" : "selected"}></option>
@@ -24007,18 +24097,60 @@ function renderDeferTaskModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal">
-        <div class="modal-head"><h2>Отложить задачу</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2>Отложить задачу</h2></div>
         <div class="form-grid">
           <label>Задача<input value="${escapeHtml(task.id)}" readonly></label>
           <label>Текущий статус<input value="${escapeHtml(task.status || "-")}" readonly></label>
           <label>Дата возврата в работу<input id="deferResumeDate" type="date" value="${escapeHtml(String(resumeDate).slice(0, 10))}"></label>
-          <label>Причина<select id="deferReason">
-            ${["Клиент не на связи", "Ожидание документов", "Ожидание согласованной даты осмотра", "Ожидание информации от инициатора", "Иное"].map((item) => `<option ${item === task.deferReason ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}
-          </select></label>
         </div>
-        <label>Комментарий<textarea id="deferComment">${escapeHtml(task.deferComment || "Причина отложения фиксируется в истории действий по задаче.")}</textarea></label>
+        <label>Комментарий<textarea id="deferComment" placeholder="Комментарий">${escapeHtml(task.deferComment || "")}</textarea></label>
         <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button>
           <button class="btn btn-primary" data-action="submit-defer" data-task="${escapeHtml(task.id)}">Отложить</button>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function renderReopenTaskModal() {
+  const task = getTask(state.modal.taskId);
+  if (!canReopenTask(task, getRole())) return "";
+  return `
+    <div class="modal-backdrop">
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="reopenTaskTitle">
+        <div class="modal-head"><h2 id="reopenTaskTitle">Переоткрыть задачу</h2></div>
+        <div class="form-grid">
+          <label>Задача<input value="${escapeHtml(task.id)}" readonly></label>
+          <label>Текущий статус<input value="${escapeHtml(task.status)}" readonly></label>
+        </div>
+        <label>Комментарий *<textarea id="reopenTaskComment" required maxlength="255" placeholder="Укажите причину переоткрытия"></textarea></label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button>
+          <button type="button" class="btn btn-primary" data-action="submit-reopen-task" data-task="${escapeHtml(task.id)}">Переоткрыть</button>
+        </div>
+      </section>
+    </div>
+  `;
+}
+
+function renderTaskRevisionModal() {
+  const task = getTask(state.modal.taskId);
+  const role = getRole();
+  if (!task || !canReturnTaskToPreviousAssignee(task, role)) return "";
+  const executor = getPreviousTaskAssignee(task, role);
+  return `
+    <div class="modal-backdrop">
+      <section class="modal" role="dialog" aria-modal="true" aria-labelledby="taskRevisionTitle">
+        <div class="modal-head"><h2 id="taskRevisionTitle">Отправить на доработку</h2></div>
+        <div class="form-grid">
+          <label>Задача<input value="${escapeHtml(task.id)}" readonly></label>
+          <label>Исполнитель<input value="${escapeHtml(executor || "-")}" readonly></label>
+        </div>
+        <label>Комментарий *<textarea id="taskRevisionComment" required maxlength="255" placeholder="Укажите замечания и требуемые исправления."></textarea></label>
+        <div class="modal-actions">
+          <button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button>
+          <button type="button" class="btn btn-primary" data-action="submit-task-revision" data-task="${escapeHtml(task.id)}">Отправить на доработку</button>
         </div>
       </section>
     </div>
@@ -24028,23 +24160,23 @@ function renderDeferTaskModal() {
 function renderReturnToInitiatorModal() {
   const task = getTask(state.modal.taskId);
   if (!task) return "";
+  const applicationNumber = getTaskApplicationNumber(task) || "-";
   const initiator = getTaskApplicationInitiator(task);
   const selectedReason = task.returnToInitiator?.reason || RETURN_TO_INITIATOR_REASONS[0];
   return `
     <div class="modal-backdrop">
       <section class="modal">
-        <div class="modal-head"><h2>Вернуть на инициатора</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2>Вернуть на инициатора</h2></div>
         <div class="form-grid">
-          <label>Задача<input value="${escapeHtml(task.id)}" readonly></label>
+          <label>Заявка<input value="${escapeHtml(applicationNumber)}" readonly></label>
           <label>Инициатор заявки<input value="${escapeHtml(initiator)}" readonly></label>
           <label>Причина возврата<select id="returnInitiatorReason">
             ${RETURN_TO_INITIATOR_REASONS.map((item) => `<option value="${escapeHtml(item)}" ${item === selectedReason ? "selected" : ""}>${escapeHtml(item)}</option>`).join("")}
           </select></label>
         </div>
-        <p class="hint">Задача будет переведена в ожидание ответа инициатора. Укажите конкретное действие: например, какой документ приложить или какие сведения уточнить. Текст появится в карточке заявки.</p>
-        <label>Что нужно сделать инициатору *<textarea id="returnInitiatorComment" required maxlength="1000" placeholder="Например: приложите актуальную выписку ЕГРН и уточните площадь объекта.">${escapeHtml(task.returnToInitiator?.comment || "")}</textarea></label>
+        <label>Комментарий *<textarea id="returnInitiatorComment" required maxlength="1000" placeholder="Например: приложите актуальную выписку ЕГРН и уточните площадь объекта.">${escapeHtml(task.returnToInitiator?.comment || "")}</textarea></label>
         <div class="modal-actions">
-          <button class="btn btn-secondary" data-action="close-modal">Назад</button>
+          <button class="btn btn-secondary" data-action="close-modal">Отмена</button>
           <button class="btn btn-primary" data-action="submit-return-initiator" data-task="${escapeHtml(task.id)}">Вернуть на инициатора</button>
         </div>
       </section>
@@ -24064,7 +24196,7 @@ function renderSubtaskModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal wide">
-        <div class="modal-head"><h2>Разделить задачу</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2>Разделить задачу</h2></div>
         <p class="hint">Выберите объекты для новой связанной задачи. Они будут удалены из состава исходной задачи; в исходной должен остаться минимум один активный объект.</p>
         <div class="form-grid">
           <label>Заявка<input value="${escapeHtml(applicationNumber || "-")}" readonly></label>
@@ -24091,7 +24223,7 @@ function renderSubtaskModal() {
         </div>
         <label>Комментарий<textarea id="subtaskComment">Разделение исходной задачи по выбранным объектам залога.</textarea></label>
         <div class="modal-actions">
-          <button class="btn btn-secondary" data-action="close-modal">Назад</button>
+          <button class="btn btn-secondary" data-action="close-modal">Отмена</button>
           <button class="btn btn-primary" data-action="submit-subtask" data-task="${escapeHtml(parent.id)}">Разделить задачу</button>
         </div>
       </section>
@@ -24105,7 +24237,7 @@ function renderApplicationReturnModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal" role="dialog" aria-modal="true" aria-labelledby="applicationReturnTitle">
-        <div class="modal-head"><h2 id="applicationReturnTitle">Вернуть заявку на инициатора</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2 id="applicationReturnTitle">Вернуть заявку на инициатора</h2></div>
         <div class="form-grid">
           <label>Заявка<input value="${escapeHtml(application.number || application.id)}" readonly></label>
           <label>Инициатор<input value="${escapeHtml(getApplicationInitiator(application))}" readonly></label>
@@ -24122,7 +24254,7 @@ function renderApplicationTaskCreateModal() {
   const application = getApplication(state.modal.applicationId);
   if (!canCreateTaskFromApplication(application)) return "";
   const collaterals = getApplicationActiveCollaterals(application);
-  if (!collaterals.length) return `<div class="modal-backdrop"><section class="modal"><div class="modal-head"><h2>Создать задачу</h2></div><p>В заявке нет объектов, доступных для дальнейшей обработки.</p><div class="modal-actions"><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div></section></div>`;
+  if (!collaterals.length) return `<div class="modal-backdrop"><section class="modal"><div class="modal-head"><h2>Создать задачу</h2></div><p>В заявке нет объектов, доступных для дальнейшей обработки.</p><div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button></div></section></div>`;
   const selectedIds = new Set(state.modal.selectedCollateralIds || []);
   const selectedType = getUnifiedTaskType(state.modal.taskType || getApplicationInitialTaskType(getApplicationType(application), getApplicationSubtype(application)));
   const inspectionMethodField = isInspectionTaskType(selectedType)
@@ -24131,7 +24263,7 @@ function renderApplicationTaskCreateModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal wide" role="dialog" aria-modal="true" aria-labelledby="applicationTaskCreateTitle">
-        <div class="modal-head"><h2 id="applicationTaskCreateTitle">Создать задачу</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2 id="applicationTaskCreateTitle">Создать задачу</h2></div>
         <p class="hint">Выберите тип задачи и объекты. Выбранные объекты останутся в составе заявки.</p>
         <div class="form-grid">
           <label>Заявка<input value="${escapeHtml(application.number || application.id)}" readonly></label>
@@ -24186,7 +24318,7 @@ function renderReassignModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal">
-        <div class="modal-head"><h2>Переназначить задачу</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2>Переназначить задачу</h2></div>
         <div class="form-grid">
           <label>Задача<input value="${escapeHtml(task.id)}" readonly></label>
           <label>Текущий исполнитель<input value="${escapeHtml(task.assignee || "-")}" readonly></label>
@@ -24196,7 +24328,7 @@ function renderReassignModal() {
           ${inspectionMethodField}
         </div>
         <label>Комментарий<textarea id="reassignComment" placeholder="Комментарий к переназначению"></textarea></label>
-        <div class="modal-actions"><button class="btn btn-primary" data-action="submit-reassign" data-task="${escapeHtml(task.id)}">Переназначить</button></div>
+        <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button><button class="btn btn-primary" data-action="submit-reassign" data-task="${escapeHtml(task.id)}">Переназначить</button></div>
       </section>
     </div>
   `;
@@ -24223,7 +24355,7 @@ function renderTaskParticipantModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal">
-        <div class="modal-head"><h2>Добавить участника</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2>Добавить участника</h2></div>
         <div class="form-grid">
           <label>Задача<input value="${escapeHtml(task.id)}" readonly></label>
           <label>Роль участника<select id="taskParticipantRole">
@@ -24235,7 +24367,7 @@ function renderTaskParticipantModal() {
         </div>
         <p class="hint">Автор задачи не меняется. Участники используются для отображения текущего состава работы по задаче.</p>
         <div class="modal-actions">
-          <button class="btn btn-secondary" data-action="close-modal">Назад</button>
+          <button class="btn btn-secondary" data-action="close-modal">Отмена</button>
           <button class="btn btn-primary" data-action="submit-task-participant" data-task="${escapeHtml(task.id)}">Добавить участника</button>
         </div>
       </section>
@@ -24251,7 +24383,7 @@ function renderApproverModal() {
   return `
     <div class="modal-backdrop">
       <section class="modal">
-        <div class="modal-head"><h2>Добавить согласующего</h2><button class="btn btn-secondary" data-action="close-modal">Закрыть</button></div>
+        <div class="modal-head"><h2>Добавить согласующего</h2></div>
         <div class="form-grid">
           <label>Задача<input value="${escapeHtml(task.id)}" readonly></label>
           <label>Согласующий<select id="approverUser">
@@ -24259,7 +24391,7 @@ function renderApproverModal() {
           </select></label>
         </div>
         <label>Комментарий<textarea id="approverComment">${escapeHtml(task.approval?.comment || "Прошу согласовать результат обработки задачи.")}</textarea></label>
-        <div class="modal-actions"><button class="btn btn-primary" data-action="confirm-approver" data-task="${escapeHtml(task.id)}">Подтвердить</button></div>
+        <div class="modal-actions"><button type="button" class="btn btn-secondary" data-action="close-modal">Отмена</button><button class="btn btn-primary" data-action="confirm-approver" data-task="${escapeHtml(task.id)}">Подтвердить</button></div>
       </section>
     </div>
   `;
@@ -24632,6 +24764,10 @@ document.addEventListener("click", (event) => {
   const actionEl = event.target.closest("[data-action]");
   if (!actionEl) return;
   const action = actionEl.dataset.action;
+  if (handleModalCancelAction(action)) {
+    render();
+    return;
+  }
   if (action === "change-role") return;
   if (action === "reset-prototype-data") {
     resetPrototypeData();
@@ -24664,8 +24800,6 @@ document.addEventListener("click", (event) => {
   if (action === "open-application-task-create") openApplicationTaskCreate(actionEl.dataset.application || "");
   if (action === "submit-application-task-create") submitApplicationTaskCreate(actionEl.dataset.application || "");
   if (action === "submit-application-collateral-exclusion") submitApplicationCollateralExclusion();
-  if (action === "cancel-application-collateral-exclusion") state.modal = null;
-  if (action === "cancel-exclude-application-task") state.modal = null;
   if (action === "confirm-exclude-application-task") excludeApplicationTask(actionEl.dataset.application || "", actionEl.dataset.task || "");
   if (action === "generate-application-conclusion") generateApplicationConclusion(actionEl.dataset.application || "");
   if (action === "open-delete-application") openApplicationDeleteConfirmation(actionEl.dataset.application || "");
@@ -24820,7 +24954,10 @@ document.addEventListener("click", (event) => {
   if (action === "task-start") startTask(actionEl.dataset.task);
   if (action === "task-defer") state.modal = { type: "deferTask", taskId: actionEl.dataset.task };
   if (action === "submit-defer") deferTask(actionEl.dataset.task);
-  if (action === "task-return") returnTaskToPreviousAssignee(actionEl.dataset.task);
+  if (action === "open-reopen-task") openReopenTask(actionEl.dataset.task);
+  if (action === "submit-reopen-task") submitReopenTask(actionEl.dataset.task);
+  if (action === "open-task-revision") openTaskRevision(actionEl.dataset.task);
+  if (action === "submit-task-revision") submitTaskRevision(actionEl.dataset.task);
   if (action === "task-save") saveTask(actionEl.dataset.task);
   if (action === "task-complete") completeTask(actionEl.dataset.task);
   if (action === "open-reassign") state.modal = { type: "reassign", taskId: actionEl.dataset.task };
@@ -24854,7 +24991,6 @@ document.addEventListener("click", (event) => {
   if (action === "mobile-call-contact") addToast("Набор контакта на месте", actionEl.dataset.phone || "Телефон не указан", "info");
   if (action === "mobile-save-inspection") saveMobileInspectionDraft(actionEl.dataset.task, actionEl.dataset.collateral);
   if (action === "mobile-submit-inspection") submitMobileInspectionResult(actionEl.dataset.task, actionEl.dataset.collateral);
-  if (action === "close-modal") state.modal = null;
   if (action === "open-collateral-registry-picker") {
     const dealIndex = parseApplicationDealIndex(actionEl.dataset.dealIndex);
     const context = actionEl.dataset.context || "taskCreate";
@@ -24894,7 +25030,6 @@ document.addEventListener("click", (event) => {
   if (action === "add-new-collateral-pledge-contract") addNewCollateralPledgeContractRow();
   if (action === "remove-new-collateral-pledge-contract") removeNewCollateralPledgeContractRow(Number(actionEl.dataset.index));
   if (action === "submit-pledge-contract-deactivation") submitPledgeContractDeactivation();
-  if (action === "cancel-pledge-contract-deactivation") cancelPledgeContractDeactivation();
   if (action === "submit-collateral-picker") submitCollateralPicker();
   if (action === "submit-new-collateral") submitNewCollateral();
   if (action === "add-application-deal") addApplicationDealRow();
@@ -24905,6 +25040,7 @@ document.addEventListener("click", (event) => {
   if (action === "submit-application-pledge-contract") submitApplicationPledgeContractChange();
   if (action === "remove-application-collateral") removeApplicationCollateralFromDraft(actionEl.dataset.collateral || "");
   if (action === "generate-task-conclusion") generateConclusion(actionEl.dataset.task);
+  if (action === "preview-task-expert-document") state.modal = { type: "taskExpertDocumentPreview", taskId: actionEl.dataset.task };
   if (action === "send-abs") addToast("Передано в АБС", "Статус обмена: успешно.", "ok");
   if (action === "search-analogs") addToast("Аналоги обновлены", "Найдены 3 сопоставимых объекта.", "ok");
   if (action === "recalculate-valuation") addToast("Расчет обновлен", `Стоимость пересчитана по объекту ${actionEl.dataset.collateral || ""}.`, "ok");
@@ -25621,7 +25757,7 @@ document.addEventListener("change", (event) => {
     render();
   }
   if (event.target.matches("[data-task-expert-file]")) {
-    attachTaskExpertFile(event.target.dataset.taskExpertFile, event.target.files?.[0] || "", event.target.dataset.taskExpertFileKind || "expertConclusion");
+    attachTaskExpertFile(event.target.dataset.taskExpertFile, event.target.files?.[0] || "");
     event.target.value = "";
     render();
     return;
@@ -25870,12 +26006,11 @@ function startTask(taskId) {
 function deferTask(taskId) {
   const task = getTask(taskId);
   if (!task || isTaskClosed(task) || !canDeferTask(task)) return;
-  const reason = document.getElementById("deferReason")?.value || "Причина не указана";
   const resumeDate = document.getElementById("deferResumeDate")?.value || "";
   const userComment = document.getElementById("deferComment")?.value.trim() || "";
   const previousStatus = task.status;
   task.status = "Отложена";
-  task.deferReason = reason;
+  delete task.deferReason;
   task.deferredUntil = resumeDate;
   task.deferComment = userComment;
   addTaskHistoryEvent(task, {
@@ -25883,10 +26018,41 @@ function deferTask(taskId) {
     status: task.status,
     oldValue: previousStatus,
     newValue: task.status,
-    comment: `Причина: ${reason}. Дата возврата в работу: ${formatRegistryDateTime(resumeDate)}. ${userComment}`
+    comment: `Дата возврата в работу: ${formatRegistryDateTime(resumeDate)}.${userComment ? ` Комментарий: ${userComment}` : ""}`
   });
   state.modal = null;
-  addToast("Задача отложена", `${taskId}: ${reason}`, "warn");
+  addToast("Задача отложена", resumeDate ? `${taskId}: ${formatRegistryDateTime(resumeDate)}` : taskId, "warn");
+}
+
+function openReopenTask(taskId) {
+  const task = getTask(taskId);
+  if (!canReopenTask(task, getRole())) return;
+  state.modal = { type: "reopenTask", taskId };
+}
+
+function submitReopenTask(taskId) {
+  const task = getTask(taskId);
+  if (!canReopenTask(task, getRole())) return;
+  const comment = String(document.getElementById("reopenTaskComment")?.value || "").trim();
+  if (!comment) {
+    addToast("Укажите комментарий", "Комментарий к переоткрытию задачи обязателен.", "warn");
+    return;
+  }
+  if (comment.length > 255) {
+    addToast("Комментарий слишком длинный", "Максимальная длина комментария — 255 символов.", "warn");
+    return;
+  }
+  const previousStatus = task.status;
+  task.status = "В работе";
+  addTaskHistoryEvent(task, {
+    action: "Переоткрытие задачи",
+    status: task.status,
+    oldValue: previousStatus,
+    newValue: task.status,
+    comment
+  });
+  state.modal = null;
+  addToast("Задача переоткрыта", `${taskId}: В работе. В реальной системе инициатор и исполнитель получат уведомление.`, "ok");
 }
 
 function saveTask(taskId) {
@@ -26038,23 +26204,49 @@ function sendTaskToApprover(task) {
   return task;
 }
 
-function returnTaskToPreviousAssignee(taskId) {
+function canReturnTaskToPreviousAssignee(task, role = getRole()) {
+  return Boolean(task && canUseRouteAction(task) && (isTaskApprover(role, task) || canSendTaskToRevision(role)));
+}
+
+function openTaskRevision(taskId) {
   const task = getTask(taskId);
   const role = getRole();
-  if (!task || isTaskClosed(task) || !(isTaskApprover(role, task) || canSendTaskToRevision(role))) return;
+  if (!canReturnTaskToPreviousAssignee(task, role)) return;
+  state.modal = { type: "taskRevision", taskId };
+}
+
+function submitTaskRevision(taskId) {
+  const task = getTask(taskId);
+  const role = getRole();
+  if (!canReturnTaskToPreviousAssignee(task, role)) return;
+  const rawComment = String(document.getElementById("taskRevisionComment")?.value || "");
+  if (rawComment.length > 255) {
+    addToast("Комментарий слишком длинный", "Максимальная длина комментария — 255 символов.", "warn");
+    return;
+  }
+  const comment = rawComment.trim();
+  if (!comment) {
+    addToast("Укажите комментарий", "Комментарий к отправке на доработку обязателен.", "warn");
+    return;
+  }
   const previousAssignee = getPreviousTaskAssignee(task, role);
+  if (!previousAssignee) {
+    addToast("Исполнитель не определен", "Невозможно отправить задачу на доработку без исполнителя.", "warn");
+    return;
+  }
   const oldAssignee = task.assignee || "-";
   const previousStatus = task.status;
-  task.status = "Ожидание";
-  if (previousAssignee) task.assignee = previousAssignee;
+  task.status = "Назначена";
+  task.assignee = previousAssignee;
   addTaskHistoryEvent(task, {
-    action: "Изменение статуса задачи",
+    action: "Отправка на доработку",
     status: task.status,
     oldValue: previousStatus,
     newValue: task.status,
-    comment: `Возврат на предыдущего исполнителя: ${oldAssignee} -> ${task.assignee || "-"}`
+    comment: `${comment} Исполнитель: ${oldAssignee} → ${previousAssignee}.`
   });
-  addToast("Задача возвращена", `${taskId}: ${task.assignee || "исполнитель не определен"}`, "warn");
+  state.modal = null;
+  addToast("Задача отправлена на доработку", `${taskId}: ${previousAssignee}. В реальной системе исполнителю будет направлено уведомление.`, "ok");
 }
 
 function getPreviousTaskAssignee(task, role) {
@@ -28154,20 +28346,21 @@ function getUploadedDocumentFileSize(file) {
   return typeof file === "string" ? "" : file?.size || "";
 }
 
-function attachTaskExpertFile(taskId, file = "", kind = "expertConclusion") {
+function attachTaskExpertFile(taskId, file = "") {
   const task = getTask(taskId);
   if (!task) return;
-  const category = kind === "inspectionAct" ? "inspectionAct" : "expertConclusion";
-  const title = category === "inspectionAct" ? "Акт выездного осмотра" : "Экспертное заключение по задаче";
+  const template = getSelectedTaskExpertTemplate(task, getTaskCollaterals(task));
+  const hasPrintForm = !/не формирует|отсутствует/i.test(String(template?.name || ""));
+  const title = hasPrintForm ? template.name : "Экспертное заключение по задаче";
   const filename = typeof file === "string" ? file : file?.name || "";
   const size = typeof file === "string" ? "" : file?.size || "";
   const attachedAt = formatTaskHistoryDate();
   task.documents = task.documents || [];
-  const currentIndex = task.documents.findIndex((doc) => doc.category === category || (category === "expertConclusion" && (doc.title === "Файл экспертного заключения" || doc.title === title)) || (category === "inspectionAct" && doc.title === title));
+  const currentIndex = task.documents.findIndex((doc) => doc.category === "expertConclusion" || doc.title === "Файл экспертного заключения" || doc.title === "Экспертное заключение по задаче" || doc.title === title);
   const previousName = currentIndex >= 0 ? task.documents[currentIndex].name || "" : "";
   const documentRow = {
     title,
-    name: filename || `${title}.${category === "expertConclusion" ? "docx" : "pdf"}`,
+    name: filename || `${title}.docx`,
     target: "task",
     required: false,
     status: "Прикреплен",
@@ -28175,7 +28368,9 @@ function attachTaskExpertFile(taskId, file = "", kind = "expertConclusion") {
     attachedAt,
     author: getRole().user,
     size,
-    category
+    category: "expertConclusion",
+    templateId: hasPrintForm ? template.id : "",
+    templateName: hasPrintForm ? template.name : ""
   };
   if (currentIndex >= 0) task.documents[currentIndex] = { ...task.documents[currentIndex], ...documentRow };
   else task.documents.push(documentRow);

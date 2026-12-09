@@ -28,6 +28,7 @@ const modelHelpers = [
 test("valuation route offers inspection creation only while task is in work", () => {
   const context = run(extract("getTaskRouteActionButtons", "renderTaskHistory"), {
     canSplitTaskByCollateral: () => false,
+    canReopenTask: () => false,
     canUseRouteAction: (task) => task.status === "В работе",
     canSendTaskToRevision: () => false,
     getRouteValuationTaskType: () => "Единичная оценка",
@@ -49,8 +50,8 @@ test("root page cache-busts the changed application script and stylesheet", () =
   const scriptKey = html.match(/src="src\/app\.js\?v=([^"]+)"/)?.[1];
   const styleKey = html.match(/href="src\/styles\.css\?v=([^"]+)"/)?.[1];
   assert.ok(scriptKey);
-  assert.equal(styleKey, "contact-name-task-deal-link-20261204");
-  assert.equal(scriptKey, "contact-name-task-deal-link-20261204");
+  assert.equal(styleKey, "mvp1-prototype-20261209");
+  assert.equal(scriptKey, "mvp1-prototype-20261209");
 });
 
 test("individual result checkbox copies common values and returns to current common values when cleared", () => {

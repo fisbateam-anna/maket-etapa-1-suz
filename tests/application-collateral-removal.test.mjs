@@ -96,7 +96,7 @@ test("application collateral rows get a rightmost remove action only in unsent a
     }]
   }], null, { columnCount: 13, groupStateId: "application-create" });
   assert.equal((groupHtml.match(/colspan="13"/g) || []).length, 3);
-  assert.match(stylesSource, /\.task-collateral-info \[data-task-collateral-column="remove"\]\s*\{[^}]*width:\s*48px/s);
+  assert.match(stylesSource, /\.task-collateral-info \[data-task-collateral-column="remove"\]\s*\{[^}]*min-width:\s*0;[^}]*text-align:\s*center;/s);
 });
 
 test("removing a collateral changes only the draft application links and related pledge-contract links", () => {

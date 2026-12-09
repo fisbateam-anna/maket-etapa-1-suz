@@ -14,14 +14,36 @@ function extractFunction(source, startMarker, endMarker, sandbox) {
   return sandbox.context.result;
 }
 
-const filterLabels = [
-  ["type", "Вид залога"],
-  ["profileIdentifier", "Профильный идентификатор"],
-  ["name", "Наименование"],
-  ["pledgeContractNumber", "Номер договора залога"],
-  ["pledgorName", "Наименование Залогодателя"],
-  ["pledgorInn", "ИНН Залогодателя"]
-];
+function loadProductionPickerHelpers() {
+  const configStart = appSource.indexOf("const APPLICATION_COLLATERAL_PICKER_FILTERS = [");
+  const configEnd = appSource.indexOf("\nconst MARKET_ANALYSIS_VIEW_MODE", configStart);
+  const uniqueStart = appSource.indexOf("function uniqueItems(items)");
+  const uniqueEnd = appSource.indexOf("\nfunction parseListValue", uniqueStart);
+  const addressStart = appSource.indexOf("function getCollateralRegistryAddress(collateral)");
+  const addressEnd = appSource.indexOf("\nfunction getCollateralRegistryColumns", addressStart);
+  const matchesStart = appSource.indexOf("function matches(value, filter)");
+  const matchesEnd = appSource.indexOf("\nfunction matchesExact", matchesStart);
+  for (const [label, start, end] of [
+    ["picker filter config", configStart, configEnd],
+    ["uniqueItems", uniqueStart, uniqueEnd],
+    ["address normalizer", addressStart, addressEnd],
+    ["matches", matchesStart, matchesEnd]
+  ]) {
+    assert.ok(start >= 0 && end > start, `Missing production ${label}`);
+  }
+  const context = {};
+  vm.runInNewContext([
+    appSource.slice(configStart, configEnd),
+    appSource.slice(uniqueStart, uniqueEnd),
+    appSource.slice(addressStart, addressEnd),
+    appSource.slice(matchesStart, matchesEnd),
+    "globalThis.result = { filters: APPLICATION_COLLATERAL_PICKER_FILTERS, getCollateralRegistryAddress, matches };"
+  ].join("\n"), context);
+  return context.result;
+}
+
+const productionPickerHelpers = loadProductionPickerHelpers();
+const filterLabels = productionPickerHelpers.filters;
 
 function createPickerContext(overrides = {}) {
   const { state: stateOverrides = {}, ...helperOverrides } = overrides;
@@ -39,7 +61,12 @@ function createPickerContext(overrides = {}) {
     getCollateralTypeLabel: (item) => item.type,
     getCollateralObjectIdentifier: (item) => item.profileIdentifier || "",
     getCollateralName: (item) => item.name || item.description || item.id,
-    matches: (value, filter) => String(value ?? "").toLocaleLowerCase("ru-RU").includes(String(filter).toLocaleLowerCase("ru-RU").trim()),
+    getCollateralRegistryAddress: productionPickerHelpers.getCollateralRegistryAddress,
+    getCollateralRiskState: () => "Низкий риск",
+    riskTone: () => "neutral",
+    badge: (value) => String(value),
+    formatMoney: (value) => String(value),
+    matches: productionPickerHelpers.matches,
     escapeHtml: (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;"),
     ...helperOverrides
   };
@@ -48,8 +75,7 @@ function createPickerContext(overrides = {}) {
 test("application collateral actions require opening the picker and enable editing only for a selected row", () => {
   const context = {
     state: { newTask: { applicationSelectedCollateralId: "" } },
-    escapeHtml: (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll('"', "&quot;"),
-    renderTaskActiveCollateralBadge: (item) => item ? `<span class="task-active-collateral-badge">Активен: ${item.profileIdentifier || "-"}</span>` : ""
+    escapeHtml: (value) => String(value ?? "").replaceAll("&", "&amp;").replaceAll('"', "&quot;")
   };
   const renderActions = extractFunction(
     appSource,
@@ -66,17 +92,22 @@ test("application collateral actions require opening the picker and enable editi
   context.state.newTask.applicationSelectedCollateralId = "COL-1";
   const selectedHtml = renderActions([{ id: "COL-1", profileIdentifier: "EQ-TEST-1" }]);
   assert.match(selectedHtml, /data-action="edit-application-collateral" data-application-create="true" data-collateral="COL-1"/);
-  assert.match(selectedHtml, /Редактировать объект залога<\/button>\s*<span class="task-active-collateral-badge">Активен: EQ-TEST-1<\/span>/);
+  assert.match(selectedHtml, /Редактировать объект залога/);
+  assert.doesNotMatch(selectedHtml, /Активен:|task-active-collateral-badge|EQ-TEST-1/);
   const applicationHtml = renderActions([{ id: "COL-1", profileIdentifier: "EQ-TEST-1" }], true, null, { id: "APP-1" });
   assert.match(applicationHtml, /data-action="edit-application-collateral" data-application="APP-1" data-collateral="COL-1"/);
+  const readonlyApplicationHtml = renderActions([{ id: "COL-1", profileIdentifier: "EQ-TEST-1" }], false, null, { id: "APP-1" });
+  assert.match(readonlyApplicationHtml, /data-action="edit-application-collateral" data-application="APP-1" data-collateral="COL-1" disabled/);
+  assert.match(readonlyApplicationHtml, /Редактировать объект залога/);
 });
 
-test("application picker exposes the six requested filters and matching table columns", () => {
+test("application picker exposes its filters and matching table columns", () => {
   const sample = {
     id: "COL-TEST-1",
     type: "Оборудование",
     profileIdentifier: "EQ-TEST-1",
     name: "Прессовая линия",
+    address: "г. Новосибирск, ул. Станционная, д. 1",
     encumbrances: [{ number: "ZL-26/501-1" }],
     clientName: "ООО Завод",
     clientId: "7701234567"
@@ -100,16 +131,19 @@ test("application picker exposes the six requested filters and matching table co
   });
   filterLabels.forEach(([, label]) => assert.match(searchedHtml, new RegExp(`<th>${label}</th>`)));
   assert.match(searchedHtml, /EQ-TEST-1/);
+  assert.match(searchedHtml, /г\. Новосибирск, ул\. Станционная, д\. 1/);
   assert.match(searchedHtml, /ZL-26\/501-1/);
   assert.match(searchedHtml, /ООО Завод/);
   assert.match(searchedHtml, /7701234567/);
   assert.doesNotMatch(searchedHtml, /Признак группы залога|Залоговая стоимость|<th>ID<\/th>|<th>Риск<\/th>/);
+  assert.ok(searchedHtml.indexOf("<th>Наименование</th>") < searchedHtml.indexOf("<th>Адрес объекта</th>"));
+  assert.ok(searchedHtml.indexOf("<th>Адрес объекта</th>") < searchedHtml.indexOf("<th>Номер договора залога</th>"));
 });
 
 test("application picker filters independently, searches pledge contract numbers and offers new collateral only after a no-match search", () => {
   const fixtures = [
-    { id: "COL-1", type: "Оборудование", profileIdentifier: "EQ-1", name: "Пресс", pledgeContractNumber: "ZL-26/101-1", clientName: "ООО Альфа", clientId: "7700000001" },
-    { id: "COL-2", type: "Недвижимость", profileIdentifier: "77:01:0001", name: "Склад", pledgeContractNumber: "ZL-26/102-1", clientName: "ООО Бета", clientId: "7700000002" }
+    { id: "COL-1", type: "Оборудование", profileIdentifier: "EQ-1", name: "Пресс", address: "г. Новосибирск, ул. Заводская, д. 2", pledgeContractNumber: "ZL-26/101-1", clientName: "ООО Альфа", clientId: "7700000001" },
+    { id: "COL-2", type: "Недвижимость", profileIdentifier: "77:01:0001", name: "Склад", addressFields: { "Город": "Москва", "Улица": "Лесная", "Дом": "8" }, pledgeContractNumber: "ZL-26/102-1", clientName: "ООО Бета", clientId: "7700000002" }
   ];
   const context = createPickerContext({ state: { data: { collaterals: fixtures } } });
   const renderPicker = extractFunction(
@@ -127,6 +161,7 @@ test("application picker filters independently, searches pledge contract numbers
     type: "Оборудование",
     profileIdentifier: "EQ-1",
     name: "Пресс",
+    address: "Заводская",
     pledgeContractNumber: "ZL-26/101",
     pledgorName: "ООО Альфа",
     pledgorInn: "7700000001"
@@ -151,12 +186,36 @@ test("application picker filters independently, searches pledge contract numbers
   );
   assert.match(applicationObjectsSource, /Выберите объект залога или загрузите объекты из таблицы/);
   assert.doesNotMatch(applicationObjectsSource, /добавьте новый объект/i);
+
+  context.state.filters.collateralPicker = Object.fromEntries(filterLabels.map(([key]) => [key, ""]));
+  context.state.filters.collateralPicker.address = "мОСква";
+  html = renderPicker();
+  assert.match(html, /COL-2/);
+  assert.doesNotMatch(html, /COL-1/);
+});
+
+test("opening application picker resets every production-configured filter", () => {
+  const context = createPickerContext({
+    state: { filters: { collateralPicker: { address: "старый адрес", name: "старое имя" } } }
+  });
+  context.action = "open-collateral-registry-picker";
+  context.actionEl = { dataset: { context: "application" } };
+  context.parseApplicationDealIndex = () => -1;
+  context.getTask = () => null;
+  const start = appSource.indexOf('  if (action === "open-collateral-registry-picker") {');
+  const end = appSource.indexOf('\n  if (action === "open-new-collateral-from-picker")', start);
+  assert.ok(start >= 0 && end > start, "picker-open action should exist");
+  vm.runInNewContext(appSource.slice(start, end), context);
+  assert.deepEqual(
+    JSON.parse(JSON.stringify(context.state.filters.collateralPicker)),
+    Object.fromEntries(filterLabels.map(([key]) => [key, ""]))
+  );
 });
 
 test("checked application collateral survives filtering to zero and opening the new-object form", () => {
   const context = createPickerContext({
     state: {
-      data: { collaterals: [{ id: "COL-1", type: "Оборудование", profileIdentifier: "EQ-1", name: "Пресс", pledgeContractNumber: "ZL-26/101-1", clientName: "ООО Альфа", clientId: "7700000001" }] },
+      data: { collaterals: [{ id: "COL-1", type: "Оборудование", profileIdentifier: "EQ-1", name: "Пресс", address: "г. Новосибирск", pledgeContractNumber: "ZL-26/101-1", clientName: "ООО Альфа", clientId: "7700000001" }] },
       taskActiveCollateral: {}
     }
   });
@@ -195,8 +254,11 @@ test("checked application collateral survives filtering to zero and opening the 
 test("task collateral picker keeps its existing search and columns", () => {
   const context = createPickerContext({
     state: {
-      modal: { type: "collateralPicker", context: "taskCreate", search: "" },
-      data: { collaterals: [] }
+      modal: { type: "collateralPicker", context: "taskCreate", search: "Омск, Садовая" },
+      data: { collaterals: [
+        { id: "COL-TASK-ADDRESS", type: "Оборудование", profileIdentifier: "EQ-TASK-ADDRESS", name: "Насос", addressFields: { "Регион": "Омская область", "Город": "Омск", "Улица": "Садовая", "Дом": "4" } },
+        { id: "COL-TASK-OTHER", type: "Оборудование", profileIdentifier: "EQ-TASK-OTHER", name: "Компрессор", addressFields: { "Регион": "Томская область", "Город": "Томск" } }
+      ] }
     }
   });
   const renderPicker = extractFunction(
@@ -210,5 +272,28 @@ test("task collateral picker keeps its existing search and columns", () => {
   assert.match(html, /договору залога/i);
   assert.match(html, /<th>ID<\/th>/);
   assert.match(html, /<th>Залоговая стоимость<\/th>/);
+  assert.match(html, /COL-TASK-ADDRESS/);
+  assert.doesNotMatch(html, /COL-TASK-OTHER/);
   assert.doesNotMatch(html, /data-action="open-new-collateral-from-picker"/);
+});
+
+test("application picker shows a dash when an object address is unavailable", () => {
+  const context = createPickerContext({
+    state: {
+      data: { collaterals: [{ id: "COL-NO-ADDRESS", type: "Оборудование", profileIdentifier: "EQ-NO-ADDRESS", name: "Компрессор" }] }
+    }
+  });
+  const renderPicker = extractFunction(
+    appSource,
+    "function getCollateralPickerValues(collateral)",
+    "\nfunction renderNewCollateralModal",
+    { context, exportName: "renderCollateralRegistryPickerModal" }
+  );
+  context.state.filters.collateralPicker.name = "Компрессор";
+  const html = renderPicker();
+  assert.match(html, /<th>Адрес объекта<\/th>/);
+  const row = html.match(/<tbody>\s*<tr>([\s\S]*?)<\/tr>/)?.[1];
+  assert.ok(row, "missing collateral row");
+  const cellValues = Array.from(row.matchAll(/<td[^>]*>([\s\S]*?)<\/td>/g), ([, value]) => value.trim());
+  assert.equal(cellValues[4], "-", "the address cell after the name should contain a dash");
 });

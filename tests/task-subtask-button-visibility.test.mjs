@@ -165,6 +165,7 @@ test("task split action is available only before the first transition to in prog
 test("task cards hide split and distribution actions while offering EGRN for eligible collateral", () => {
   const renderer = extractFunction(app, "getTaskRouteActionButtons");
   const context = {
+    canReopenTask: () => false,
     canUseRouteAction: (task) => task.status === "В работе",
     escapeHtml: (value) => String(value ?? ""),
     getRole: () => ({}),

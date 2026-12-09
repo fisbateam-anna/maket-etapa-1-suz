@@ -23,14 +23,13 @@ const escapeHtml = (value) => String(value ?? "");
 test("task collateral block exposes edit only, and edit requires an active object", () => {
   const context = run(extract("renderTaskCollateralActions", "renderTaskCollateralObjectsInfo"), {
     escapeHtml,
-    isTaskCollateralExcluded: (_task, id) => id === "COL-X",
-    getCollateralObjectIdentifier: (item) => item?.profileIdentifier || "",
-    renderTaskActiveCollateralBadge: (item) => item ? `<span class="task-active-collateral-badge">Активен: ${item.profileIdentifier || "-"}</span>` : ""
+    isTaskCollateralExcluded: (_task, id) => id === "COL-X"
   }, ["renderTaskCollateralActions"]);
   const html = context.renderTaskCollateralActions({ id: "tsk-1" }, [{ id: "COL-1", profileIdentifier: "VIN-1" }], { id: "COL-1", profileIdentifier: "VIN-1" });
   assert.doesNotMatch(html, /open-collateral-registry-picker|Выбрать объект залога/);
   assert.match(html, /data-action="edit-task-collateral"[^>]*data-collateral="COL-1"/);
-  assert.match(html, /Редактировать объект залога<\/button>\s*<span class="task-active-collateral-badge">Активен: VIN-1<\/span>/);
+  assert.match(html, /Редактировать объект залога/);
+  assert.doesNotMatch(html, /Активен:|task-active-collateral-badge|VIN-1/);
   assert.match(context.renderTaskCollateralActions({ id: "tsk-1" }, [], null), /data-action="edit-task-collateral"[^>]*disabled/);
 });
 

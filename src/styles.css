@@ -4939,6 +4939,39 @@ tfoot td {
   width: min(1180px, 100%);
 }
 
+.modal.task-expert-preview-modal {
+  width: min(820px, 100%);
+}
+
+.task-expert-preview-modal .modal-head {
+  align-items: flex-start;
+}
+
+.task-expert-preview-modal .modal-head p {
+  margin: 5px 0 0;
+  color: var(--muted);
+  font-size: 13px;
+  overflow-wrap: anywhere;
+}
+
+.task-expert-preview-sheet {
+  max-height: min(68vh, 760px);
+  overflow: auto;
+  padding: 28px 32px;
+  background: #fff;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.06);
+}
+
+.task-expert-preview-sheet pre {
+  margin: 0;
+  color: var(--text);
+  font: 14px/1.65 Georgia, "Times New Roman", serif;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
 .import-preview-table {
   min-width: 2600px;
   font-size: 12px;
@@ -8202,6 +8235,12 @@ tbody tr:hover {
   margin-top: 1px;
 }
 
+.task-no-print-form {
+  padding: 10px 0;
+  color: var(--muted);
+  font-size: 13px;
+}
+
 .document-file-row {
   display: grid;
   grid-template-columns: minmax(280px, 1fr) auto auto;
@@ -8211,6 +8250,10 @@ tbody tr:hover {
   background: #fff;
   border: 1px solid var(--line);
   border-radius: 8px;
+}
+
+.document-file-row.expert-file-row {
+  grid-template-columns: minmax(0, 1fr) auto;
 }
 
 .task-detail-sidebar .document-file-row {
@@ -8295,6 +8338,7 @@ tbody tr:hover {
   font-weight: 750;
 }
 
+.doc-preview-button,
 .doc-download-button,
 .doc-delete-button {
   display: inline-grid;
@@ -8310,11 +8354,18 @@ tbody tr:hover {
   text-decoration: none;
 }
 
+.doc-preview-button {
+  color: var(--text);
+  background: #fff;
+  border: 1px solid var(--line);
+}
+
 .doc-delete-button {
   color: var(--red);
   border-color: #fecaca;
 }
 
+.doc-preview-button svg,
 .doc-download-button svg,
 .doc-delete-button svg {
   width: 18px;
@@ -8324,6 +8375,12 @@ tbody tr:hover {
   stroke-width: 2;
   stroke-linecap: round;
   stroke-linejoin: round;
+}
+
+.doc-preview-button:hover {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: #f0f9ff;
 }
 
 .doc-download-button:hover {
@@ -8813,17 +8870,21 @@ tbody tr:hover {
 
 .task-collateral-info.table-panel,
 .task-collateral-info .task-collateral-table-wrap {
-  overflow-x: auto;
+  min-width: 0;
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.task-collateral-info .task-collateral-table-wrap {
+  container-type: inline-size;
+  container-name: task-collateral-table;
 }
 
 .task-collateral-info table {
   width: 100%;
-  min-width: 1340px;
+  min-width: 0;
+  max-width: 100%;
   table-layout: fixed;
-}
-
-.task-collateral-info.has-exclusion-column table {
-  min-width: 1408px;
 }
 
 .task-collateral-info th,
@@ -8837,8 +8898,8 @@ tbody tr:hover {
 }
 
 .task-collateral-info th {
-  overflow-wrap: normal;
-  hyphens: none;
+  overflow-wrap: anywhere;
+  hyphens: auto;
 }
 
 .task-collateral-info tbody tr {
@@ -9234,6 +9295,7 @@ tbody tr:hover {
 .task-collateral-table-wrap.is-scrollable {
   max-height: 810px;
   overflow-y: auto;
+  overflow-x: hidden;
 }
 
 .task-collateral-table-wrap.is-scrollable thead th {
@@ -14483,30 +14545,11 @@ td {
   font-weight: 500;
 }
 
-.task-active-collateral-badge {
-  display: inline-flex;
-  min-height: 30px;
-  align-items: center;
-  padding: 5px 10px;
-  color: #263746;
-  font-size: 13px;
-  font-weight: 650;
-  line-height: 1.2;
-  background: #f8fafc;
-  border: 1px solid #8796a5;
-  border-radius: 6px;
-}
-
 .task-collateral-info table {
-  min-width: 1474px;
-}
-
-.task-collateral-info.has-exclusion-column table {
-  min-width: 1542px;
-}
-
-.task-collateral-info.has-application-remove-column table {
-  min-width: 1522px;
+  width: 100%;
+  min-width: 0;
+  max-width: 100%;
+  table-layout: fixed;
 }
 
 .task-collateral-remove-cell {
@@ -14514,53 +14557,53 @@ td {
 }
 
 .task-collateral-info [data-task-collateral-column="number"] {
-  width: 85px;
+  min-width: 0;
 }
 
 .task-collateral-info [data-task-collateral-column="identifier"] {
-  width: 130px;
+  min-width: 0;
 }
 
 .task-collateral-info [data-task-collateral-column="subtype"] {
-  width: 145px;
+  min-width: 0;
 }
 
 .task-collateral-info [data-task-collateral-column="name"] {
-  width: 175px;
+  min-width: 0;
 }
 
 .task-collateral-info [data-task-collateral-column="address"] {
-  width: 155px;
+  min-width: 0;
 }
 
 .task-collateral-info [data-task-collateral-column="pledgeContract"] {
-  width: 135px;
+  min-width: 0;
 }
 
 .task-collateral-info [data-task-collateral-column="lastInspection"],
 .task-collateral-info [data-task-collateral-column="lastEvaluation"] {
-  width: 105px;
+  min-width: 0;
   font-size: 12px;
 }
 
 .task-collateral-info [data-task-collateral-column="liquidity"] {
-  width: 85px;
+  min-width: 0;
 }
 
 .task-collateral-info [data-task-collateral-column="pledgeValue"],
 .task-collateral-info [data-task-collateral-column="marketValue"],
 .task-collateral-info [data-task-collateral-column="fairValue"] {
-  width: 118px;
+  min-width: 0;
   font-size: 12px;
 }
 
 .task-collateral-info [data-task-collateral-column="excluded"] {
-  width: 136px;
+  min-width: 0;
   text-align: center;
 }
 
 .task-collateral-info [data-task-collateral-column="remove"] {
-  width: 48px;
+  min-width: 0;
   text-align: center;
 }
 
@@ -17519,5 +17562,68 @@ td {
 
   .mobile-prototype-toolbar .role-box select {
     flex-basis: 100%;
+  }
+}
+
+@container task-collateral-table (max-width: 760px) {
+  .task-collateral-info table,
+  .task-collateral-info tbody {
+    display: block;
+  }
+
+  .task-collateral-info colgroup,
+  .task-collateral-info thead {
+    display: none;
+  }
+
+  .task-collateral-info tbody tr:not(.task-collateral-group-row) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 0 12px;
+    padding: 6px 10px;
+  }
+
+  .task-collateral-info tbody tr:not(.task-collateral-group-row) td {
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
+    width: auto !important;
+    min-width: 0;
+    max-width: 100%;
+    padding: 6px 0;
+    overflow-wrap: anywhere;
+    word-break: normal;
+  }
+
+  .task-collateral-info tbody tr:not(.task-collateral-group-row) td::before {
+    content: attr(data-label);
+    display: block;
+    margin-bottom: 3px;
+    color: var(--muted);
+    font-size: 10px;
+    font-weight: 650;
+    line-height: 1.2;
+  }
+
+  .task-collateral-info tbody tr:not(.task-collateral-group-row) td > * {
+    min-width: 0;
+    max-width: 100%;
+    overflow-wrap: anywhere;
+  }
+
+  .task-collateral-info tbody tr:not(.task-collateral-group-row) .task-collateral-number {
+    text-align: left;
+  }
+
+  .task-collateral-info tbody tr.task-collateral-group-row,
+  .task-collateral-info tbody tr.task-collateral-group-row td {
+    display: block;
+    width: auto !important;
+    max-width: 100%;
+  }
+
+  .task-collateral-info .task-collateral-group-disclosure {
+    max-width: 100%;
+    overflow-wrap: anywhere;
   }
 }
